@@ -1,6 +1,129 @@
+import type { Policy } from "./compilePolicy";
+import { toPaise } from "./money";
+
+export { compilePolicy, defaultPolicy, PolicyError } from "./compilePolicy";
+export type { Policy } from "./compilePolicy";
 export type Decision = "ALLOW" | "REVIEW" | "BLOCK";
-export type Policy = { globalLimit:number; monthlyBudget:number; approvalAbove:number; categoryLimits:Record<string,number>; trustedMerchants:string[]; blockedCategories:string[] };
-export const defaultPolicy:Policy={globalLimit:5000,monthlyBudget:25000,approvalAbove:5000,categoryLimits:{groceries:2000,food:2000,electronics:5000,software:5000,travel:5000},trustedMerchants:["FreshMart","DailyNeeds","TechHub"],blockedCategories:[]};
-const amount=(s:string)=>{const n=Number(s.replace(/,/g,""));return /k|thousand/i.test(s)?n*1000:n};
-export function compilePolicy(text:string):Policy{const p:Policy=JSON.parse(JSON.stringify(defaultPolicy));const s=String(text||"").toLowerCase();const g=s.match(/(?:global|overall|autonomous|per transaction|transaction).{0,45}?(?:₹|rs\.?|inr)?\s*([\d,]+)\s*(k|thousand)?/);if(g)p.globalLimit=amount(`${g[1]} ${g[2]||""}`);const m=s.match(/monthly.{0,35}?(?:₹|rs\.?|inr)?\s*([\d,]+)\s*(k|thousand)?/);if(m)p.monthlyBudget=amount(`${m[1]} ${m[2]||""}`);const a=s.match(/(?:above|over|more than|exceed(?:ing|s)?).{0,12}?(?:₹|rs\.?|inr)?\s*([\d,]+)\s*(k|thousand)?/);if(a)p.approvalAbove=amount(`${a[1]} ${a[2]||""}`);for(const cat of ["groceries","food","electronics","software","travel"]){const x=s.match(new RegExp(`${cat}.{0,55}?(?:₹|rs\\.?|inr)?\\s*([\\d,]+)\\s*(k|thousand)?`));if(x)p.categoryLimits[cat]=amount(`${x[1]} ${x[2]||""}`)}if(/electronics.{0,45}(require|need|needs).{0,25}(approval|confirm)|(?:approval|confirm).{0,35}electronics/.test(s))p.categoryLimits.electronics=0;if(/(?:never|block|do not allow).{0,25}electronics/.test(s))p.blockedCategories.push("electronics");if(/(?:never|block|do not allow).{0,25}gambling/.test(s))p.blockedCategories.push("gambling");return p}
-export function evaluate(tx:any,p:Policy,monthlySpend=0){const checks:any[]=[];const cat=String(tx?.category||"").toLowerCase(),v=Number(tx?.amount||0),limit=p.categoryLimits[cat];checks.push(["Agent identity","PASS","Agent is recognized by the gateway."]);checks.push(["Intent parsed","PASS",`${tx.category} purchase for ₹${v.toLocaleString("en-IN")}.`]);if(Number(tx?.riskScore||0)>=80)checks.push(["Risk threshold","FAIL",`Risk score ${tx.riskScore}/100 exceeds the safety threshold of 80.`]);else checks.push(["Risk threshold","PASS",`Risk score ${tx.riskScore}/100 is within threshold.`]);if(p.blockedCategories.includes(cat))checks.push(["Category policy","FAIL",`${tx.category} is explicitly blocked by policy.`]);else if(limit===0)checks.push(["Category policy","REVIEW",`${tx.category} has no autonomous allowance; human approval is required.`]);else if(limit&&v>limit)checks.push(["Category policy","REVIEW",`₹${v.toLocaleString("en-IN")} exceeds autonomous ${cat} limit ₹${limit.toLocaleString("en-IN")}; human approval is required.`]);else checks.push(["Category policy","PASS",`Within ${cat} autonomous limit.`]);if(v>p.globalLimit)checks.push(["Global limit","FAIL",`Exceeds absolute autonomous cap of ₹${p.globalLimit.toLocaleString("en-IN")}.`]);else checks.push(["Global limit","PASS","Within absolute autonomous transaction cap."]);if(monthlySpend>0&&monthlySpend+v>p.monthlyBudget)checks.push(["Monthly budget","FAIL",`Would exceed ₹${p.monthlyBudget.toLocaleString("en-IN")} monthly budget.`]);else checks.push(["Monthly budget","PASS","Within monthly budget constraint."]);const hard=checks.some(c=>c[1]==="FAIL"),review=checks.some(c=>c[1]==="REVIEW");const decision:Decision=hard?"BLOCK":(review||v>p.approvalAbove||Boolean(tx?.requiresApproval)||(!p.trustedMerchants.includes(tx?.merchant)&&v>1000))?"REVIEW":"ALLOW";checks.push(["Human gate",decision==="REVIEW"?"REVIEW":decision==="BLOCK"?"BLOCK":"PASS",decision==="REVIEW"?"Transaction requires explicit human confirmation.":decision==="BLOCK"?"Transaction is blocked. Human approval cannot override an absolute safety violation.":"No human approval required."]);return {decision,checks,reasons:checks.filter(c=>c[1]!=="PASS").map(c=>c[2])};}
+type Check = [rule: string, status: "PASS" | "REVIEW" | "FAIL" | "BLOCK", explanation: string];
+type Transaction = {
+  merchant: string;
+  category: string;
+  amount: number;
+  riskScore: number;
+  requiresApproval?: boolean;
+};
+export const riskThreshold = 80;
+const unknownMerchantLimit = 1000;
+const inr = (rupees: number) => "₹" + rupees.toLocaleString("en-IN");
+
+function isTransaction(value: unknown): value is Transaction {
+  if (!value || typeof value !== "object") return false;
+  const tx = value as Partial<Transaction>;
+  return (
+    typeof tx.merchant === "string" &&
+    tx.merchant.trim() !== "" &&
+    typeof tx.category === "string" &&
+    tx.category.trim() !== "" &&
+    typeof tx.amount === "number" &&
+    tx.amount > 0 &&
+    typeof tx.riskScore === "number" &&
+    tx.riskScore >= 0 &&
+    tx.riskScore <= 100 &&
+    (tx.requiresApproval === undefined || typeof tx.requiresApproval === "boolean")
+  );
+}
+
+function finish(checks: Check[]) {
+  const blocked = checks.some(([, status]) => status === "FAIL");
+  const review = checks.some(([, status]) => status === "REVIEW");
+  const decision: Decision = blocked ? "BLOCK" : review ? "REVIEW" : "ALLOW";
+  const reasons = checks.filter(([, status]) => status !== "PASS").map(([, , reason]) => reason);
+  if (blocked) checks.push(["Human gate", "BLOCK", "Approval cannot override a failed check."]);
+  else if (review) checks.push(["Human gate", "REVIEW", "Human confirmation required."]);
+  else checks.push(["Human gate", "PASS", "No human approval required."]);
+  return { decision, checks, reasons };
+}
+
+export function evaluate(input: unknown, policy: Policy, monthlySpend: unknown = 0) {
+  if (!isTransaction(input)) {
+    return finish([
+      [
+        "Transaction",
+        "FAIL",
+        "Provide a merchant, category, positive amount, risk score from 0 to 100 and optional boolean approval flag.",
+      ],
+    ]);
+  }
+  const tx = input;
+  const category = tx.category.trim().toLowerCase();
+  const amount = toPaise(tx.amount);
+  const spent = toPaise(monthlySpend);
+  const budget = toPaise(policy.monthlyBudget);
+  const cap = toPaise(policy.globalLimit);
+  const threshold = toPaise(policy.approvalAbove);
+  if (amount === null || spent === null || budget === null || cap === null || threshold === null) {
+    return finish([["Money", "FAIL", "Use non-negative monetary values accurate to a paisa."]]);
+  }
+
+  const checks: Check[] = [
+    ["Intent parsed", "PASS", category + " purchase for " + inr(tx.amount) + "."],
+  ];
+  if (tx.riskScore >= riskThreshold)
+    checks.push([
+      "Risk threshold",
+      "FAIL",
+      "Risk score " + tx.riskScore + " meets or exceeds " + riskThreshold + ".",
+    ]);
+  else checks.push(["Risk threshold", "PASS", "Risk score is below " + riskThreshold + "."]);
+
+  if (amount > cap)
+    checks.push([
+      "Global limit",
+      "FAIL",
+      "Exceeds absolute autonomous cap of " + inr(policy.globalLimit) + ".",
+    ]);
+  else checks.push(["Global limit", "PASS", "Within the transaction cap."]);
+
+  // Subtract first so even a first purchase is checked, without summing two large integers.
+  if (amount > budget - spent)
+    checks.push([
+      "Monthly budget",
+      "FAIL",
+      "Would exceed the " + inr(policy.monthlyBudget) + " monthly budget.",
+    ]);
+  else checks.push(["Monthly budget", "PASS", "Within monthly budget."]);
+
+  const known = Object.hasOwn(policy.categoryLimits, category);
+  const limit = known ? toPaise(policy.categoryLimits[category]) : null;
+  if (policy.blockedCategories.includes(category))
+    checks.push(["Category policy", "FAIL", category + " is explicitly blocked."]);
+  else if (!known)
+    checks.push(["Category policy", "REVIEW", "No configured allowance for " + category + "."]);
+  else if (limit === null) checks.push(["Category policy", "FAIL", "Invalid category limit."]);
+  else if (limit === 0)
+    checks.push(["Category policy", "REVIEW", category + " requires human approval."]);
+  else if (amount > limit)
+    checks.push([
+      "Category policy",
+      "REVIEW",
+      "Exceeds the " + inr(policy.categoryLimits[category]) + " " + category + " allowance.",
+    ]);
+  else checks.push(["Category policy", "PASS", "Within the " + category + " allowance."]);
+
+  if (!policy.trustedMerchants.includes(tx.merchant) && amount > unknownMerchantLimit * 100) {
+    checks.push([
+      "Merchant trust",
+      "REVIEW",
+      "Unrecognized merchant above " + inr(unknownMerchantLimit) + ".",
+    ]);
+  }
+  if (amount > threshold)
+    checks.push([
+      "Approval threshold",
+      "REVIEW",
+      "Above the " + inr(policy.approvalAbove) + " approval threshold.",
+    ]);
+  if (tx.requiresApproval)
+    checks.push(["Approval request", "REVIEW", "The payment intent explicitly requests approval."]);
+  return finish(checks);
+}

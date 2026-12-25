@@ -26,7 +26,9 @@ The critical authorization boundary is the server-side firewall immediately befo
 
 A browser request cannot directly select the firewall decision. The Razorpay route evaluates the transaction independently and only proceeds for a server-side `ALLOW`, or a server-side `REVIEW` accompanied by an approval signal.
 
-The current prototype's approval signal is intentionally simple and is **not an authenticated identity assertion**. In production, approval must be tied to an authenticated user, authorization scope, transaction fingerprint, and one-time approval token.
+The demo checks the supplied values but still accepts policy text, transaction details, risk score and previous spending from the caller. Omitting prior spend means zero. There is no authenticated agent identity or persistent budget ledger.
+
+The current prototype's approval signal must be the boolean `true` for a review and is **not an authenticated identity assertion**. In production, approval must be tied to an authenticated user, authorization scope, transaction fingerprint, and one-time approval token.
 
 ## AI trust boundary
 

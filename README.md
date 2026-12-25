@@ -6,6 +6,8 @@
 
 AgentPay Firewall is a server-side financial control plane for autonomous AI payment agents. It sits between an AI agent and a payment API, translating natural-language spending policies into enforceable controls and deciding whether each transaction is **ALLOW**, **REVIEW**, or **BLOCK** before payment execution.
 
+[Walk through a decision, the design trade-offs and the regression tests](docs/STAGE_0.md)
+
 ## Why this exists
 
 Autonomous agents can interpret user intent, but they should not receive unrestricted authority over money. A prompt injection, hallucination, compromised agent, or overly broad instruction should not be able to bypass transaction limits or approval requirements.
@@ -54,7 +56,7 @@ AI / deterministic policy interpretation
 
 **The AI never gets authority to move the money.**
 
-The browser is not trusted either. Before a Razorpay order is created, the server independently compiles the policy and evaluates the transaction.
+Before creating a Razorpay test order, the server ignores claimed decisions and independently compiles and evaluates the submitted policy. The demo still accepts policy text, risk score, prior spend and an unauthenticated approval flag from the client. These inputs must come from trusted sources in a production system.
 
 ## 🔗 Links
 
@@ -106,7 +108,7 @@ The server records execution metadata including the firewall decision, execution
 
 ## Security model
 
-The project treats both the LLM and browser as untrusted inputs.
+The dashboard displays deterministic rules. An optional Ollama suggestion is shown separately and cannot change an order decision.
 
 1. The LLM can help interpret natural-language policy.
 2. Deterministic policy logic remains the authorization boundary.
@@ -114,7 +116,7 @@ The project treats both the LLM and browser as untrusted inputs.
 4. A browser-supplied decision is never sufficient to authorize a payment.
 5. `REVIEW` requires an explicit human approval signal.
 6. `BLOCK` prevents the Razorpay call.
-7. Important decisions and executions are recorded in the audit trail.
+7. The browser requests a separate audit write. This in-memory demo log can be incomplete.
 
 ### Tamper-resistance demonstration
 
@@ -131,7 +133,7 @@ This is a **decision-integrity demonstration**, not a claim of complete penetrat
 
 ## Evaluation
 
-The built-in simulation evaluates 120 synthetic transactions under the example policy. The current deterministic dataset produces:
+The built-in simulation evaluates 120 independent synthetic transactions under the example policy. Each starts with zero prior spend. The high-risk label uses the same score threshold as the rule. The current deterministic dataset produces:
 
 | Metric | Result |
 |---|---:|
@@ -158,12 +160,12 @@ These figures describe the included synthetic test policy and dataset; they are 
 
 ## Automated tests
 
-The deterministic authorization layer is covered by Node test cases for safe approvals, human-review gates, absolute transaction caps, risk thresholds, monthly budget violations, explicitly blocked categories, and precedence of hard safety failures over approval requests.
+The 30 Node tests cover rule compilation, monetary boundaries, decision precedence, the simulation and API routes. Provider and model calls are mocked. No keys are required for the tests.
 
 Run locally with:
 
 ```bash
-npm install
+npm ci
 npm test
 ```
 
@@ -193,19 +195,25 @@ app/
   layout.tsx           # application metadata/layout
   page.tsx             # application UI
 lib/
-  policy.ts            # deterministic policy compiler/evaluator
+  compilePolicy.ts     # rule parsing and defaults
+  money.ts             # rupees to integer paise
+  policy.ts            # deterministic evaluator and public exports
+  simulation.ts        # independent synthetic scenarios
 tests/
-  policy.test.ts       # authorization-layer tests
+  policy.test.ts       # original authorization cases
+  regression.test.ts   # parser, boundaries and simulation
+  routes.test.ts       # preview, interpretation and mock orders
 docs/
   ARCHITECTURE.md      # system architecture and lifecycle
   SECURITY.md          # threat model and security controls
+  STAGE_0.md           # decisions, trade-offs and manual verification
 ```
 
 ## Running locally
 
 ### Requirements
 
-- Node.js 18+
+- Node.js 20.6+
 - npm
 - Razorpay Test Mode credentials for payment execution
 - Optional: Ollama for local LLM policy interpretation
@@ -213,7 +221,7 @@ docs/
 ### Install
 
 ```bash
-npm install
+npm ci
 ```
 
 ### Environment
