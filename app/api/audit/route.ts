@@ -1,5 +1,19 @@
-import {NextResponse} from "next/server";
-const store=globalThis as typeof globalThis & {__agentPayAudit?:any[]};
-function events(){if(!store.__agentPayAudit)store.__agentPayAudit=[];return store.__agentPayAudit}
-export async function GET(){return NextResponse.json({success:true,events:events()})}
-export async function POST(req:Request){try{const b=await req.json();const e={id:crypto.randomUUID(),timestamp:new Date().toISOString(),event:"FINANCIAL_CONTROL_EVENT",transaction:b.transaction||null,firewall:b.firewall||null,humanApproved:Boolean(b.humanApproved),execution:b.execution||null};const list=events();list.unshift(e);if(list.length>100)list.length=100;return NextResponse.json({success:true,event:e})}catch(e:any){return NextResponse.json({success:false,error:e?.message||"Audit write failed."},{status:400})}}
+import { NextResponse } from "next/server";
+import { findReceipt } from "../../../lib/decisions";
+
+export const dynamic = "force-dynamic";
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+
+// Only server-side evaluation and order handlers write records.
+export async function GET(req: Request) {
+  const id = new URL(req.url).searchParams.get("id");
+  if (!id || !uuid.test(id))
+    return NextResponse.json({ error: "A receipt UUID is required." }, { status: 400 });
+  try {
+    const receipt = await findReceipt(id);
+    if (!receipt) return NextResponse.json({ error: "Receipt not found." }, { status: 404 });
+    return NextResponse.json({ receipt }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return NextResponse.json({ error: "Receipt storage unavailable." }, { status: 503 });
+  }
+}

@@ -52,7 +52,6 @@ const samples: Tx[] = [
 ];
 const money = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
 export default function Home() {
-  const [auditSaved, setAuditSaved] = useState(false);
   const [error, setError] = useState("");
   const [policy, setPolicy] = useState(
     "Let my agent automatically spend up to ₹2,000 on groceries from trusted merchants. Electronics require approval. Never let autonomous spending exceed ₹5,000 per transaction and ₹25,000 per month.",
@@ -77,23 +76,17 @@ export default function Home() {
       body: JSON.stringify(body),
     });
     const d = await r.json();
+    if (!r.ok && path === "/api/razorpay/order") return { ...d, message: d.error || d.message };
     if (!r.ok) throw Error(d?.error || d?.message || "Request failed");
     return d;
   }
   async function evaluate() {
     setBusy(true);
     setExecution(null);
-    setAuditSaved(false);
     setResult(null);
     try {
       const d = await post("/api/evaluate", { policyText: policy, transaction: tx });
       setResult(d);
-      await post("/api/audit", {
-        transaction: tx,
-        firewall: d,
-        execution: { attempted: false, executed: false },
-      });
-      setAuditSaved(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Request failed");
     } finally {
@@ -148,18 +141,10 @@ export default function Home() {
         humanApproved: approved,
       });
       setExecution(d);
-      if (d.firewall)
-        await post("/api/audit", {
-          transaction: safe,
-          firewall: d.firewall,
-          humanApproved: approved,
-          execution: {
-            attempted: true,
-            executed: Boolean(d.executed),
-            razorpayOrderId: d?.razorpay?.orderId || null,
-            realMoneyMoved: Boolean(d?.audit?.realMoneyMoved),
-          },
-        }).catch(() => setError("Test order created, but the audit record could not be saved."));
+      if (d.outcomeSaved === false)
+        setError(
+          "Test order created. Its final status could not be saved. Keep the order ID and avoid retrying.",
+        );
     } catch (e: any) {
       setExecution({ success: false, executed: false, message: e?.message || "Execution failed" });
     } finally {
@@ -366,7 +351,7 @@ export default function Home() {
                     </div>
                   ))}
                 </div>
-                {result.decision === "ALLOW" && !success && (
+                {result.decision === "ALLOW" && !success && execution?.executed !== null && (
                   <button
                     className="primary full"
                     onClick={() => executePayment()}
@@ -406,7 +391,11 @@ export default function Home() {
                 )}
                 {execution && !success && (
                   <div className="stopped">
-                    <b>Razorpay execution stopped</b>
+                    <b>
+                      {execution.executed === null
+                        ? "Check the order status before retrying"
+                        : "Razorpay execution stopped"}
+                    </b>
                     <small>{execution.message}</small>
                   </div>
                 )}
@@ -414,7 +403,21 @@ export default function Home() {
             )}
           </section>
           <section className="card">
-            <Title n="03" h="Decision audit trail" s="Explainable, bounded, gated, auditable" />
+            <Title n="03" h="Decision audit trail" s="Server evaluation and storage confirmation" />
+            {result?.receipt && (
+              <p>
+                <a href={"/api/audit?id=" + result.receipt.id} target="_blank" rel="noreferrer">
+                  View decision receipt ↗
+                </a>
+              </p>
+            )}
+            {execution?.receipt && (
+              <p>
+                <a href={"/api/audit?id=" + execution.receipt.id} target="_blank" rel="noreferrer">
+                  View order receipt ↗
+                </a>
+              </p>
+            )}
             <div className="timeline">
               {result?.decision ? (
                 [
@@ -422,7 +425,7 @@ export default function Home() {
                   "POLICY_COMPILED",
                   "RISK_EVALUATED",
                   "POLICY_DECISION",
-                  auditSaved ? "AUDIT_SAVED" : "AUDIT_UNCONFIRMED",
+                  result.receipt ? "AUDIT_SAVED" : "AUDIT_UNCONFIRMED",
                 ].map((x, i) => (
                   <div key={x}>
                     <i>{i + 1}</i>
@@ -437,8 +440,10 @@ export default function Home() {
                               ? `Risk score ${tx.riskScore}/100 evaluated`
                               : i === 3
                                 ? `Final decision: ${result.decision}`
-                                : auditSaved
-                                  ? "Saved to the in-memory demo log"
+                                : result.receipt
+                                  ? result.receipt.storage === "postgres"
+                                    ? "Saved in PostgreSQL"
+                                    : "Temporary demo record in memory"
                                   : "No audit confirmation received"}
                       </small>
                     </span>

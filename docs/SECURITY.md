@@ -18,7 +18,7 @@ The critical authorization boundary is the server-side firewall immediately befo
 - Server-side policy recompilation
 - Server-side transaction re-evaluation
 - Block-before-provider behavior
-- Bounded audit events
+- Server-written decision records and individual receipt lookup
 - Decision-integrity test against a forged frontend `ALLOW`
 - Baseline browser security headers
 
@@ -29,6 +29,10 @@ A browser request cannot directly select the firewall decision. The Razorpay rou
 The demo checks the supplied values but still accepts policy text, transaction details, risk score and previous spending from the caller. Omitting prior spend means zero. There is no authenticated agent identity or persistent budget ledger.
 
 The current prototype's approval signal must be the boolean `true` for a review and is **not an authenticated identity assertion**. In production, approval must be tied to an authenticated user, authorization scope, transaction fingerprint, and one-time approval token.
+
+## Receipt access
+
+The public API only returns a minimal receipt to callers with its UUID. Anyone holding that URL can read the timestamp, verdict, source, storage mode and attempt status. It excludes merchant data, amounts, policy details, provider IDs and checks. Do not treat the URL as authenticated user access. Use only synthetic data. The Postgres store has no automatic retention policy yet. An unconfigured demo keeps at most 100 temporary receipts per process.
 
 ## AI trust boundary
 
@@ -44,7 +48,7 @@ This demonstrates decision integrity at the application boundary. It is not a co
 
 ## What this prototype does not claim
 
-This project is not a production security certification, fraud model, or complete penetration test. Its simulation data is synthetic, its audit storage is in-memory, its approval signal is not authenticated, and its policy language is intentionally constrained.
+This project is not a production security certification, fraud model, or complete penetration test. Its simulation data is synthetic, its database records can be modified by a privileged operator, its approval signal is not authenticated, and its policy language is intentionally constrained.
 
 ## Production hardening roadmap
 

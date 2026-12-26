@@ -60,17 +60,18 @@ The frontend does not provide authoritative authorization. The LLM does not prov
 6. `BLOCK` ends the request without calling Razorpay.
 7. `REVIEW` pauses until a human approval signal is supplied.
 8. The Razorpay route independently recompiles and evaluates the policy.
-9. Only an authorized request reaches Razorpay Test Mode.
-10. Execution metadata is recorded in the bounded audit store.
+9. Each preview and order recheck stores a separate decision. A request ready for Razorpay also creates a pending attempt in the same local database transaction.
+10. After commit, the server calls Razorpay Test Mode and saves the outcome. The browser receives a receipt that it can look up by UUID.
 
 ## Failure handling
 
 - Missing/invalid request data → HTTP 400.
 - Policy violation → `BLOCK` or `REVIEW`; payment provider is not called until authorized.
 - Missing Razorpay credentials → execution stops safely.
-- Razorpay API failure → execution is reported as failed; no success event is emitted.
+- Database failure before dispatch → HTTP 503 with no provider call.
+- Lost provider response → UNKNOWN. An interrupted final write can leave a PENDING attempt. A confirmed order ID is returned to the caller even if local finalization fails.
 - LLM unavailable or malformed → deterministic policy interpretation remains available.
 
 ## Prototype limitations
 
-The audit store is intentionally bounded in-memory storage for a hackathon demonstration. Production deployment would require persistent tamper-evident logging, authenticated agent identities, policy versioning, idempotency/replay protection, persistent budget accounting, observability, and stronger security testing.
+The [decision store](STAGE_1.md) uses PostgreSQL when configured. Without a database, the demo keeps a maximum of 100 receipts per process. Production deployment would require persistent tamper-evident logging, authenticated agent identities, policy versioning, idempotency/replay protection, persistent budget accounting, observability, and stronger security testing.

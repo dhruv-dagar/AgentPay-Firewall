@@ -11,6 +11,7 @@ beforeEach(() => {
   delete process.env.RAZORPAY_KEY_ID;
   delete process.env.RAZORPAY_KEY_SECRET;
   delete process.env.OLLAMA_URL;
+  delete process.env.DATABASE_URL;
 });
 afterEach(() => {
   process.env = original;
@@ -104,4 +105,25 @@ test("a non-test provider key cannot be used for demo orders", async (t) => {
   const provider = t.mock.method(globalThis, "fetch", async () => Response.json({}));
   assert.equal((await order(request({ transaction }))).status, 503);
   assert.equal(provider.mock.callCount(), 0);
+});
+
+test("a configuration error stops orders without switching to memory", async (t) => {
+  process.env.DATABASE_URL = "invalid";
+  process.env.RAZORPAY_KEY_ID = "rzp_test_fixture";
+  process.env.RAZORPAY_KEY_SECRET = "fixture";
+  const provider = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  assert.equal((await order(request({ transaction }))).status, 503);
+  assert.equal((await preview(request({ transaction }))).status, 503);
+  assert.equal(provider.mock.callCount(), 0);
+});
+
+test("a disconnected PostgreSQL server prevents provider execution", async (t) => {
+  process.env.DATABASE_URL = "postgresql://agentpay@127.0.0.1:1/unavailable";
+  process.env.RAZORPAY_KEY_ID = "rzp_test_fixture";
+  process.env.RAZORPAY_KEY_SECRET = "fixture";
+  const provider = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const result = await order(request({ transaction }));
+  assert.equal(result.status, 503);
+  assert.equal(provider.mock.callCount(), 0);
+  assert.doesNotMatch(await result.text(), /127\.0\.0\.1|postgresql:/);
 });

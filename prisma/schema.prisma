@@ -1,0 +1,61 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DecisionSource {
+  PREVIEW
+  ORDER
+}
+
+enum Verdict {
+  ALLOW
+  REVIEW
+  BLOCK
+}
+
+enum AttemptStatus {
+  PENDING
+  CREATED
+  REJECTED
+  UNKNOWN
+}
+
+// Each evaluation gets its own record, including denied order requests.
+// Invalid monetary inputs are recorded as NULL instead of being rounded to zero.
+model DecisionRecord {
+  id              String         @id @default(uuid()) @db.Uuid
+  createdAt       DateTime       @default(now()) @db.Timestamptz(3)
+  source          DecisionSource
+  verdict         Verdict
+  merchant        String?
+  category        String?
+  amountPaise     BigInt?
+  priorSpendPaise BigInt?
+  riskScore       Float?
+  requestedReview Boolean
+  approvalSignal  Boolean
+  policy          Json           @db.JsonB
+  checks          Json           @db.JsonB
+  attempt         OrderAttempt?
+
+  @@index([source, createdAt(sort: Desc)])
+}
+
+// Only calls about to be sent to the provider get an attempt.
+// A unique decision ID limits each individual recheck to a single attempt.
+model OrderAttempt {
+  decisionId      String         @id @db.Uuid
+  decision        DecisionRecord @relation(fields: [decisionId], references: [id], onDelete: Restrict)
+  status          AttemptStatus  @default(PENDING)
+  providerOrderId String?        @unique
+  updatedAt       DateTime       @updatedAt @db.Timestamptz(3)
+
+  @@index([status, updatedAt])
+}

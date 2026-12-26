@@ -6,7 +6,7 @@
 
 AgentPay Firewall is a server-side financial control plane for autonomous AI payment agents. It sits between an AI agent and a payment API, translating natural-language spending policies into enforceable controls and deciding whether each transaction is **ALLOW**, **REVIEW**, or **BLOCK** before payment execution.
 
-[Walk through a decision, the design trade-offs and the regression tests](docs/STAGE_0.md)
+[Stage 0 · Policy engine](docs/STAGE_0.md) · [Stage 1 · PostgreSQL, Prisma and interview walkthrough](docs/STAGE_1.md)
 
 ## Why this exists
 
@@ -104,7 +104,7 @@ The transaction violates an absolute safety constraint. The payment provider is 
 
 Approved transactions are sent to Razorpay Test Mode through the Orders API. Test Mode is used intentionally: the demo creates simulated payment orders and does not move real money.
 
-The server records execution metadata including the firewall decision, execution mode, human-approval state, merchant, category, risk score, and Razorpay test order identifier.
+With PostgreSQL configured, the server stores the decision, compiled policy, checks, merchant, category, risk score and approval signal. An attempted order has a separate status and, on success, a provider order ID. A created order does not prove that money moved.
 
 ## Security model
 
@@ -116,7 +116,7 @@ The dashboard displays deterministic rules. An optional Ollama suggestion is sho
 4. A browser-supplied decision is never sufficient to authorize a payment.
 5. `REVIEW` requires an explicit human approval signal.
 6. `BLOCK` prevents the Razorpay call.
-7. The browser requests a separate audit write. This in-memory demo log can be incomplete.
+7. The server saves each decision before responding or calling the provider. The browser receives a receipt ID.
 
 ### Tamper-resistance demonstration
 
@@ -160,7 +160,7 @@ These figures describe the included synthetic test policy and dataset; they are 
 
 ## Automated tests
 
-The 30 Node tests cover rule compilation, monetary boundaries, decision precedence, the simulation and API routes. Provider and model calls are mocked. No keys are required for the tests.
+The 32 database-independent Node tests cover rule compilation, monetary boundaries, decision precedence, the simulation and API routes. Provider and model calls are mocked. No keys are required for the tests.
 
 Run locally with:
 
@@ -169,12 +169,13 @@ npm ci
 npm test
 ```
 
-GitHub Actions also runs the test suite and production build on pushes to `main` and pull requests.
+Seven additional tests exercise a migrated PostgreSQL database with mocked provider calls. Run them with `npm run test:db` using a local test database. They delete only their own records. CI uses an isolated PostgreSQL service.
 
 ## Tech stack
 
 - **Frontend:** Next.js 14, React, TypeScript, CSS
 - **Backend:** Next.js API routes, TypeScript
+- **Storage:** PostgreSQL 17, Prisma 7 and the pg driver
 - **AI:** Optional local Ollama model + deterministic policy compiler fallback
 - **Payments:** Razorpay Test Mode Orders API
 - **Security:** Server-side authorization, human approval gate, audit logging, integrity testing
@@ -184,7 +185,7 @@ GitHub Actions also runs the test suite and production build on pushes to `main`
 ```text
 app/
   api/
-    audit/             # bounded audit-event API
+    audit/             # individual receipt lookup by UUID
     evaluate/          # policy + transaction evaluation
     interpret/         # AI/deterministic policy interpretation
     razorpay/order/    # server-side Razorpay Test Mode execution
@@ -196,10 +197,16 @@ app/
   page.tsx             # application UI
 lib/
   compilePolicy.ts     # rule parsing and defaults
+  database.ts          # lazy PostgreSQL client and connection pool
+  decisions.ts         # decision records and provider attempts
   money.ts             # rupees to integer paise
   policy.ts            # deterministic evaluator and public exports
   simulation.ts        # independent synthetic scenarios
+prisma/
+  schema.prisma        # relational data model
+  migrations/          # reviewed, repeatable SQL migrations
 tests/
+  database.integration.ts  # PostgreSQL routes and constraints
   policy.test.ts       # original authorization cases
   regression.test.ts   # parser, boundaries and simulation
   routes.test.ts       # preview, interpretation and mock orders
@@ -207,13 +214,14 @@ docs/
   ARCHITECTURE.md      # system architecture and lifecycle
   SECURITY.md          # threat model and security controls
   STAGE_0.md           # decisions, trade-offs and manual verification
+  STAGE_1.md           # persistence, failure modes and interview questions
 ```
 
 ## Running locally
 
 ### Requirements
 
-- Node.js 20.6+
+- Node.js 24, or a compatible version listed in package.json
 - npm
 - Razorpay Test Mode credentials for payment execution
 - Optional: Ollama for local LLM policy interpretation
@@ -224,18 +232,24 @@ docs/
 npm ci
 ```
 
-### Environment
+### PostgreSQL setup
 
-Create `.env.local` locally:
+Use Docker Compose v2 for local development, or provide an existing PostgreSQL database. If you already have a `.env` file, add the `DATABASE_URL` line from `.env.example` to it. Keep this variable in one place so that Next.js and the Prisma CLI connect to the same database.
 
-```env
-RAZORPAY_KEY_ID=rzp_test_your_key_id
-RAZORPAY_KEY_SECRET=your_test_secret
-OLLAMA_URL=http://localhost:11434
-OLLAMA_MODEL=llama3.2
+```bash
+# Bash, WSL or macOS
+test -f .env || cp .env.example .env
+docker compose up -d --wait db
+npm run db:migrate
+npm run db:status
+npm run test:db
 ```
 
-**Never commit `.env.local` or real API secrets.** Razorpay credentials must remain server-side.
+For an existing database, skip the Compose commands and use its connection string. Run integration tests only on a development or test database. The local Compose password is for loopback development only. Prisma generates the client on install. If install scripts were disabled, run `npm run db:generate`.
+
+Leave `DATABASE_URL` unset for an in-memory demo with at most 100 receipts per process. A configured database that cannot accept a decision causes HTTP 503 before any test order request. See the [persistence walkthrough](docs/STAGE_1.md) for a restart check and API changes.
+
+Optional Razorpay test credentials and Ollama settings can stay in `.env.local`. Keep secrets out of Git.
 
 ### Start
 
@@ -263,7 +277,7 @@ npm start
 
 ## Limitations and production roadmap
 
-This is a portfolio/research prototype rather than a production payment authorization platform. The audit store is bounded in-memory storage for demonstration, the policy language is intentionally limited, and the simulation uses synthetic data.
+This portfolio prototype uses synthetic data and a limited policy language. PostgreSQL provides persistent decision records. Approval identity, trusted spending history, retry deduplication and tamper-evident logging remain open problems.
 
 A production version would add persistent tamper-evident audit storage, authenticated agent identities, stronger policy schemas/versioning, persistent budget accounting, replay/idempotency controls, comprehensive automated security testing, observability, rate limiting, and production-grade secret management.
 
