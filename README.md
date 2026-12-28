@@ -173,7 +173,7 @@ Seven additional tests exercise a migrated PostgreSQL database with mocked provi
 
 ## Tech stack
 
-- **Frontend:** Next.js 14, React, TypeScript, CSS
+- **Frontend:** Next.js 16, React 19, TypeScript, CSS
 - **Backend:** Next.js API routes, TypeScript
 - **Storage:** PostgreSQL 17, Prisma 7 and the pg driver
 - **AI:** Optional local Ollama model + deterministic policy compiler fallback

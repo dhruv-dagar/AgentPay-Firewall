@@ -92,3 +92,20 @@ The commands use Bash, WSL or macOS. The Compose database listens on 127.0.0.1 p
 - Anyone with a receipt link can read that limited metadata. Authentication and owner-scoped history are pending. Use synthetic inputs only.
 - When `DATABASE_URL` is absent, the app keeps up to 100 temporary receipts per process. Separate instances and process restarts can lose these. A configured database failure never triggers this fallback.
 - The records are mutable by database administrators. Retention rules, tamper evidence and authenticated approval remain future work.
+
+## Dependency review after the database integration
+
+The original lockfile produced 11 npm audit findings even though all functional tests passed. These checks answer different questions. A passing test verifies the behavior we exercised. An audit compares installed versions against known advisories. An audit finding alone does not establish that the vulnerable code path is reachable in this deployment.
+
+We upgraded Next.js to 16.5.3 together with React and React DOM 19.3.1, refreshed the React types, and kept the Prisma CLI, client and PostgreSQL adapter aligned at 7.10.1. This removed the critical Next.js finding. Four high-severity package entries remained because npm also reports parent packages that depend on affected versions.
+
+Two scoped npm overrides address those remaining entries.
+
+| Dependency path | Pinned version upstream | Version used here |
+|---|---|---|
+| prisma → @prisma/config → effect | 3.20.0 | 3.22.6 |
+| prisma → mysql2 | 3.24.4 | 3.26.1 |
+
+The Prisma CLI depends on mysql2 even in this PostgreSQL project. It does not change the application's database. The overrides affect only the listed package relationships. They carry a compatibility cost because the Prisma release pinned different versions. Revisit them on the next Prisma upgrade. Remove them when the upstream versions pass the audit and integration tests without overrides.
+
+To reproduce the check, run `npm ci`, `npm audit`, `npm audit --omit=dev` and `npm ls effect mysql2 postcss source-map-js`. Follow with both test suites, a production build and the receipt restart check above. The lockfile pins the tested dependency tree. Audit results can change as new advisories are published.
