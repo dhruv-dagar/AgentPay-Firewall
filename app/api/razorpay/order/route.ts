@@ -1,3 +1,4 @@
+import { protect, decisionInputs } from "@/lib/access";
 import { NextResponse } from "next/server";
 import { finishAttempt, recordDecision } from "@/lib/decisions";
 import { toPaise } from "@/lib/money";
@@ -5,26 +6,29 @@ import { compilePolicy, evaluate, PolicyError } from "@/lib/policy";
 
 const stopped = { success: false, executed: false, mode: "test" };
 
-export async function POST(req: Request) {
+export const POST = protect("order", async (req, actor) => {
   const body = await req.json().catch(() => null);
   const tx = body?.transaction;
   if (!tx)
     return NextResponse.json({ ...stopped, error: "Transaction is required." }, { status: 400 });
 
-  const approved = body.humanApproved === true;
+  const inputs = decisionInputs(actor, body);
+  if (inputs instanceof Response) return inputs;
+  const { approved } = inputs;
   const key = process.env.RAZORPAY_KEY_ID;
   const secret = process.env.RAZORPAY_KEY_SECRET;
   const configured = Boolean(key?.startsWith("rzp_test_") && secret);
   const amount = toPaise(tx.amount);
   let firewall, receipt;
   try {
-    const policy = compilePolicy(String(body.policyText || ""));
-    firewall = evaluate(tx, policy, body.monthlySpend);
+    const policy = compilePolicy(inputs.policyText);
+    firewall = evaluate(tx, policy, inputs.monthlySpend);
     const allowed = firewall.decision === "ALLOW" || (firewall.decision === "REVIEW" && approved);
     receipt = await recordDecision({
+      actor,
       source: "ORDER",
       transaction: tx,
-      monthlySpend: body.monthlySpend,
+      monthlySpend: inputs.monthlySpend,
       policy,
       firewall,
       approved,
@@ -143,4 +147,4 @@ export async function POST(req: Request) {
       realMoneyMoved: false,
     },
   });
-}
+});

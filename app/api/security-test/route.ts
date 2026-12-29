@@ -1,6 +1,7 @@
+import { protect } from "@/lib/access";
 import { NextResponse } from "next/server";
 import { compilePolicy, evaluate } from "../../../lib/policy";
-export async function POST(req: Request) {
+export const POST = protect("manage", async (req) => {
   try {
     const b = await req.json();
     const policy = compilePolicy(String(b.policyText || ""));
@@ -24,4 +25,4 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-}
+});

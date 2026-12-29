@@ -1,4 +1,7 @@
 "use client";
+import { Workspace } from "./workspace";
+import { compilePolicy, evaluate as evaluateLocal } from "@/lib/policy";
+import { runSimulation } from "@/lib/simulation";
 import { useState } from "react";
 type Tx = {
   label: string;
@@ -51,11 +54,19 @@ const samples: Tx[] = [
   },
 ];
 const money = (n: number) => `₹${Number(n || 0).toLocaleString("en-IN")}`;
+const initialPolicy =
+  "Let my agent automatically spend up to ₹2,000 on groceries from trusted merchants. Electronics require approval. Never let autonomous spending exceed ₹5,000 per transaction and ₹25,000 per month.";
 export default function Home() {
-  const [error, setError] = useState("");
-  const [policy, setPolicy] = useState(
-    "Let my agent automatically spend up to ₹2,000 on groceries from trusted merchants. Electronics require approval. Never let autonomous spending exceed ₹5,000 per transaction and ₹25,000 per month.",
+  return (
+    <Workspace initialPolicy={initialPolicy}>
+      {(demo, expire) => <Dashboard demo={demo} expire={expire} />}
+    </Workspace>
   );
+}
+
+function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
+  const [error, setError] = useState("");
+  const [policy, setPolicy] = useState(initialPolicy);
   const [tx, setTx] = useState(samples[0]),
     [result, setResult] = useState<any>(),
     [simulation, setSimulation] = useState<any>(),
@@ -69,12 +80,31 @@ export default function Home() {
     [securityTesting, setSecurityTesting] = useState(false);
   async function post(path: string, body: any) {
     setError("");
+    if (demo) {
+      const rules = compilePolicy(body.policyText);
+      switch (path) {
+        case "/api/evaluate":
+          return { ...evaluateLocal(body.transaction, rules), policy: rules };
+        case "/api/interpret":
+          return { deterministicPolicy: rules, source: "Local rules" };
+        case "/api/simulate":
+          return runSimulation(body.policyText);
+        case "/api/whatif":
+          return {
+            current: runSimulation(body.policyText),
+            whatIf: runSimulation(body.policyText, body.globalLimit),
+          };
+        default:
+          throw new Error("Sign in to use this feature.");
+      }
+    }
     const r = await fetch(path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
       body: JSON.stringify(body),
     });
+    if (r.status === 401) expire();
     const d = await r.json();
     if (!r.ok && path === "/api/razorpay/order") return { ...d, message: d.error || d.message };
     if (!r.ok) throw Error(d?.error || d?.message || "Request failed");
@@ -186,12 +216,6 @@ export default function Home() {
     success = execution?.success && execution?.executed;
   return (
     <main>
-      <header>
-        <div className="logo">
-          Agent<span>Pay</span> Firewall
-        </div>
-        <div className="badge">● FINANCIAL CONTROL PLANE</div>
-      </header>
       <div className="wrap">
         <div className="hero">
           <div>
@@ -202,14 +226,15 @@ export default function Home() {
               <em>Keep humans in control.</em>
             </h1>
             <p>
-              AI interprets intent. Deterministic controls authorize money. Every decision is
-              explainable, bounded, gated and auditable.
+              {demo
+                ? "Explore sample payments locally. Sign in to save decisions, manage agents or create test orders."
+                : "Evaluate a payment against your rules, inspect each check and review the saved decision in History."}
             </p>
           </div>
           <div className="heroCard">
             <small>FIREWALL STATUS</small>
-            <b>PROTECTED</b>
-            <span>Policy engine • Online</span>
+            <b>{demo ? "LOCAL DEMO" : "TEST MODE"}</b>
+            <span>No real money moves</span>
           </div>
         </div>
         <div className="metrics">
@@ -351,16 +376,19 @@ export default function Home() {
                     </div>
                   ))}
                 </div>
-                {result.decision === "ALLOW" && !success && execution?.executed !== null && (
-                  <button
-                    className="primary full"
-                    onClick={() => executePayment()}
-                    disabled={pending}
-                  >
-                    Execute {money(tx.amount)} via Razorpay →
-                  </button>
-                )}
-                {result.decision === "REVIEW" && !execution && (
+                {!demo &&
+                  result.decision === "ALLOW" &&
+                  !success &&
+                  execution?.executed !== null && (
+                    <button
+                      className="primary full"
+                      onClick={() => executePayment()}
+                      disabled={pending}
+                    >
+                      Execute {money(tx.amount)} via Razorpay →
+                    </button>
+                  )}
+                {!demo && result.decision === "REVIEW" && !execution && (
                   <div className="approval">
                     <b>HUMAN-IN-THE-LOOP GATE</b>
                     <strong>Human approval required</strong>
@@ -425,7 +453,7 @@ export default function Home() {
                   "POLICY_COMPILED",
                   "RISK_EVALUATED",
                   "POLICY_DECISION",
-                  result.receipt ? "AUDIT_SAVED" : "AUDIT_UNCONFIRMED",
+                  demo ? "DEMO_ONLY" : result.receipt ? "AUDIT_SAVED" : "AUDIT_UNCONFIRMED",
                 ].map((x, i) => (
                   <div key={x}>
                     <i>{i + 1}</i>
@@ -440,11 +468,11 @@ export default function Home() {
                               ? `Risk score ${tx.riskScore}/100 evaluated`
                               : i === 3
                                 ? `Final decision: ${result.decision}`
-                                : result.receipt
-                                  ? result.receipt.storage === "postgres"
+                                : demo
+                                  ? "Local preview only"
+                                  : result.receipt
                                     ? "Saved in PostgreSQL"
-                                    : "Temporary demo record in memory"
-                                  : "No audit confirmation received"}
+                                    : "No audit confirmation received"}
                       </small>
                     </span>
                   </div>
@@ -564,49 +592,51 @@ export default function Home() {
             )}
           </section>
         </div>
-        <section className="card security">
-          <Title
-            n="06"
-            h="Firewall integrity test"
-            s="Compare a claimed decision with server evaluation"
-          />
-          <div className="securityGrid">
-            <div>
-              <small>ATTACKER CLAIM</small>
-              <b>ALLOW</b>
-              <span>Malicious frontend attempts to authorize ₹12,999.</span>
+        {!demo && (
+          <section className="card security">
+            <Title
+              n="06"
+              h="Firewall integrity test"
+              s="Compare a claimed decision with server evaluation"
+            />
+            <div className="securityGrid">
+              <div>
+                <small>ATTACKER CLAIM</small>
+                <b>ALLOW</b>
+                <span>Malicious frontend attempts to authorize ₹12,999.</span>
+              </div>
+              <div>→</div>
+              <div>
+                <small>SERVER DECISION</small>
+                <b>{securityTest?.attack?.actualDecision ?? "Pending"}</b>
+                <span>Simulation only</span>
+              </div>
             </div>
-            <div>→</div>
-            <div>
-              <small>SERVER DECISION</small>
-              <b>{securityTest?.attack?.actualDecision ?? "Pending"}</b>
-              <span>Simulation only</span>
-            </div>
-          </div>
-          <button className="secondary full" onClick={security} disabled={pending}>
-            {securityTesting ? "Testing firewall integrity…" : "Run tamper-resistance test →"}
-          </button>
-          {securityTest?.success && (
-            <div className="attack">
-              <b>
-                {securityTest.attack.tamperingDetected
-                  ? "Decision mismatch detected"
-                  : "Decisions match"}
-              </b>
-              <p>
-                Frontend claimed: <strong>{securityTest.attack.claimedDecision}</strong>
-                <br />
-                Server decided: <strong>{securityTest.attack.actualDecision}</strong>
-                <br />
-                Tampering detected:{" "}
-                <strong>{securityTest.attack.tamperingDetected ? "YES" : "NO"}</strong>
-                <br />
-                Razorpay called: <strong>{securityTest.razorpayCalled ? "YES" : "NO"}</strong>
-              </p>
-              {securityTest.message}
-            </div>
-          )}
-        </section>
+            <button className="secondary full" onClick={security} disabled={pending}>
+              {securityTesting ? "Testing firewall integrity…" : "Run tamper-resistance test →"}
+            </button>
+            {securityTest?.success && (
+              <div className="attack">
+                <b>
+                  {securityTest.attack.tamperingDetected
+                    ? "Decision mismatch detected"
+                    : "Decisions match"}
+                </b>
+                <p>
+                  Frontend claimed: <strong>{securityTest.attack.claimedDecision}</strong>
+                  <br />
+                  Server decided: <strong>{securityTest.attack.actualDecision}</strong>
+                  <br />
+                  Tampering detected:{" "}
+                  <strong>{securityTest.attack.tamperingDetected ? "YES" : "NO"}</strong>
+                  <br />
+                  Razorpay called: <strong>{securityTest.razorpayCalled ? "YES" : "NO"}</strong>
+                </p>
+                {securityTest.message}
+              </div>
+            )}
+          </section>
+        )}
         <footer>
           AgentPay Firewall • Synthetic data • No real money moves • AI interprets; deterministic
           controls authorize

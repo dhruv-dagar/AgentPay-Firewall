@@ -1,3 +1,4 @@
+import { protect } from "@/lib/access";
 import { toPaise } from "../../../lib/money";
 import { NextResponse } from "next/server";
 import { compilePolicy, Policy } from "../../../lib/policy";
@@ -38,7 +39,7 @@ function safeAi(candidate: any, fallback: Policy) {
     return fallback;
   return p;
 }
-export async function POST(req: Request) {
+export const POST = protect("manage", async (req) => {
   try {
     const { policyText = "" } = await req.json();
     const fallback = compilePolicy(String(policyText));
@@ -83,4 +84,4 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
-}
+});

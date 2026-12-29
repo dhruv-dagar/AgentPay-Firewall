@@ -1,5 +1,7 @@
 # Stage 1 | Keeping a decision after a restart
 
+> Historical walkthrough. For current setup, session requirements and receipt access see [Stage 2](STAGE_2.md).
+
 ## The one-minute interview answer
 
 > The first version kept up to 100 events in application memory. Restarting the server erased them, and the browser supplied the events. I moved the writes into the server routes and used PostgreSQL with Prisma to store the rules and decision for each request. A separate order attempt exists only when a provider call is about to happen. I save the decision and pending attempt together, commit, then call Razorpay Test Mode. If the response is lost, the system marks the result unknown. I tested the database constraints, simulated provider failures and confirmed a receipt survived a restart. I still need authenticated identities, a trusted spending ledger and retry deduplication.

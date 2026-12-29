@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, stage-1/postgres-prisma]
+    branches: [main, stage-1/postgres-prisma, stage-2/auth-agent-identities]
   pull_request:
 
 permissions:

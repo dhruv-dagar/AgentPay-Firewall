@@ -1,8 +1,9 @@
+import { protect, decisionInputs } from "@/lib/access";
 import { NextResponse } from "next/server";
 import { compilePolicy, evaluate, PolicyError } from "../../../lib/policy";
 import { recordDecision } from "../../../lib/decisions";
 
-export async function POST(req: Request) {
+export const POST = protect("evaluate", async (req, actor) => {
   const b = await req.json().catch(() => null);
   if (!b?.transaction) {
     return NextResponse.json(
@@ -10,13 +11,16 @@ export async function POST(req: Request) {
       { status: 400 },
     );
   }
+  const inputs = decisionInputs(actor, b);
+  if (inputs instanceof Response) return inputs;
   try {
-    const policy = compilePolicy(String(b.policyText || ""));
-    const firewall = evaluate(b.transaction, policy, b.monthlySpend);
+    const policy = compilePolicy(inputs.policyText);
+    const firewall = evaluate(b.transaction, policy, inputs.monthlySpend);
     const receipt = await recordDecision({
+      actor,
       source: "PREVIEW",
       transaction: b.transaction,
-      monthlySpend: b.monthlySpend,
+      monthlySpend: inputs.monthlySpend,
       policy,
       firewall,
     });
@@ -33,4 +37,4 @@ export async function POST(req: Request) {
       { status: invalid ? 400 : 503 },
     );
   }
-}
+});

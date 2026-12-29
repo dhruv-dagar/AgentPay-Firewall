@@ -1,5 +1,6 @@
-import "dotenv/config";
-import test, { after } from "node:test";
+import { signup, cleanup, req } from "./account";
+import { POST as interpret } from "../app/api/interpret/route";
+import test, { before, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { database } from "../lib/database";
@@ -9,32 +10,25 @@ import { POST as order } from "../app/api/razorpay/order/route";
 
 if (!process.env.DATABASE_URL) throw new Error("Set DATABASE_URL to a migrated test database.");
 const db = database()!;
-const ids: string[] = [];
+let owner: Awaited<ReturnType<typeof signup>>;
+before(async () => {
+  owner = await signup();
+});
 const tx = { merchant: "FreshMart", category: "groceries", amount: 1280.25, riskScore: 10 };
 process.env.RAZORPAY_KEY_ID = "rzp_test_fixture";
 process.env.RAZORPAY_KEY_SECRET = "fixture";
-const request = (body: object) =>
-  new Request("http://localhost/", { method: "POST", body: JSON.stringify(body) });
+const request = (body: object) => req("/", owner.headers, body);
 
 async function call(route: typeof order | typeof preview, body: object, status: number) {
   const response = await route(request(body));
   const data = await response.json();
-  if (data.receipt?.id) ids.push(data.receipt.id);
+
   assert.equal(response.status, status, JSON.stringify(data));
   assert.equal(data.receipt.storage, "postgres");
   return data;
 }
 
-after(async () => {
-  try {
-    await db.$transaction([
-      db.orderAttempt.deleteMany({ where: { decisionId: { in: ids } } }),
-      db.decisionRecord.deleteMany({ where: { id: { in: ids } } }),
-    ]);
-  } finally {
-    await db.$disconnect();
-  }
-});
+after(cleanup);
 
 test("preview stores sanitized inputs, integer paise and the computed decision", async () => {
   const data = await call(
@@ -59,7 +53,7 @@ test("preview stores sanitized inputs, integer paise and the computed decision",
   assert.deepEqual(row.checks, data.checks);
   assert.equal(row.attempt, null);
   assert.equal("secret" in row, false);
-  const response = await lookup(new Request("http://localhost/api/audit?id=" + row.id));
+  const response = await lookup(req("/api/audit?id=" + row.id, owner.headers));
   const { receipt } = await response.json();
   assert.deepEqual(receipt, data.receipt);
   assert.deepEqual(Object.keys(receipt).sort(), [
@@ -142,9 +136,10 @@ test("foreign key, amount check and nested write rollback are enforced by Postgr
     code: "P2003",
   });
   const id = randomUUID();
-  ids.push(id);
+
   const row = {
     id,
+    ownerId: owner.id,
     source: "ORDER" as const,
     verdict: "BLOCK" as const,
     requestedReview: false,
@@ -180,4 +175,90 @@ test("a lost final database write preserves the created order ID and leaves PEND
   } finally {
     process.env.DATABASE_URL = url;
   }
+});
+
+const transaction = { ...tx, amount: 1280, riskScore: 12 };
+test("preview and order agree on first-purchase budget denial even with approval", async () => {
+  const body = { policyText: "Monthly budget ₹1,000", transaction, humanApproved: true };
+  const check = await preview(request(body));
+  assert.equal((await check.json()).decision, "BLOCK");
+  const response = await order(request(body));
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).firewall.decision, "BLOCK");
+});
+
+test("invalid spend stays invalid on both paths", async () => {
+  for (const monthlySpend of [null, false, "100", -100]) {
+    const body = { transaction, monthlySpend };
+    assert.equal((await (await preview(request(body))).json()).decision, "BLOCK");
+    assert.equal((await order(request(body))).status, 403);
+  }
+});
+
+test("the order route calls only a mock provider after a valid decision", async (t) => {
+  process.env.RAZORPAY_KEY_ID = "rzp_test_fixture";
+  process.env.RAZORPAY_KEY_SECRET = "fixture";
+  const provider = t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: unknown, options: RequestInit) => {
+      const data = JSON.parse(String(options.body));
+      return Response.json({
+        id: "order_mock_" + randomUUID(),
+        amount: data.amount,
+        currency: data.currency,
+        status: "created",
+      });
+    },
+  );
+  const review = { transaction, policyText: "Groceries require approval." };
+  for (const humanApproved of [false, "false", "true", 1, undefined]) {
+    assert.equal((await order(request({ ...review, humanApproved }))).status, 403);
+  }
+  const blocked = await order(
+    request({ transaction, policyText: "Block groceries.", humanApproved: true }),
+  );
+  assert.equal(blocked.status, 403);
+  assert.equal(provider.mock.callCount(), 0);
+  for (const body of [{ ...review, humanApproved: true }, { transaction }]) {
+    const response = await order(request(body));
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).razorpay.amount, 128000);
+  }
+  assert.equal(provider.mock.callCount(), 2);
+});
+
+test("interpretation keeps the policy used for decisions visible when AI disagrees", async (t) => {
+  process.env.OLLAMA_URL = "http://localhost";
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      response: JSON.stringify({ globalLimit: 9000, monthlyBudget: 80000, approvalAbove: 4000 }),
+    }),
+  );
+  const result = await (await interpret(request({ policyText: "Monthly budget ₹1,000." }))).json();
+  assert.equal(result.policy.monthlyBudget, 1000);
+  assert.equal(result.aiUsed, true);
+  assert.equal(result.suggestedPolicy.monthlyBudget, 80000);
+});
+
+test("unrecognized or malformed limits never silently use the default", async () => {
+  for (const policyText of [
+    "Monthly budget -100",
+    "Groceries limit ₹2.345",
+    "Global limit 1,23",
+    "Allow a maximum of ₹750",
+    "Monthly budget 50USD",
+  ]) {
+    const body = { transaction, policyText };
+    assert.equal((await preview(request(body))).status, 400, policyText);
+    assert.equal((await order(request(body))).status, 400, policyText);
+  }
+});
+
+test("a non-test provider key cannot be used for demo orders", async (t) => {
+  process.env.RAZORPAY_KEY_ID = "wrong_mode_fixture";
+  process.env.RAZORPAY_KEY_SECRET = "fixture";
+  const provider = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  assert.equal((await order(request({ transaction }))).status, 503);
+  assert.equal(provider.mock.callCount(), 0);
 });

@@ -1,5 +1,7 @@
 # Stage 0 | Explaining a payment decision
 
+> Historical walkthrough. For current setup, session requirements and receipt access see [Stage 2](STAGE_2.md).
+
 ## The 45-second answer
 
 > I built a demo that checks payment requests against spending rules before creating a Razorpay test order. I found two bugs that the original tests missed. The example policy used the same amounts as the defaults, so even a broken parser appeared to work. The evaluator also skipped the monthly check whenever previous spending was zero. I wrote tests with different amounts, separated parsing from evaluation, and made every purchase pass a remaining-budget check in integer paise. The order endpoint repeats the evaluation. I used a mock provider to verify that blocked requests never reached it in the tested cases. The next challenge is storing trusted policies and spending history on the server.

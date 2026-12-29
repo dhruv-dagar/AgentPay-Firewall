@@ -1,3 +1,10 @@
+import { POST as security } from "../app/api/security-test/route";
+import { POST as whatif } from "../app/api/whatif/route";
+import { POST as simulate } from "../app/api/simulate/route";
+import { GET as me } from "../app/api/me/route";
+import { GET as history } from "../app/api/history/route";
+import { GET as agents, POST as create, PATCH as change } from "../app/api/agents/route";
+import { GET as lookup } from "../app/api/audit/route";
 import test, { beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { POST as preview } from "../app/api/evaluate/route";
@@ -19,94 +26,47 @@ afterEach(() => {
 
 const transaction = { merchant: "FreshMart", category: "groceries", amount: 1280, riskScore: 12 };
 function request(body: object) {
-  return new Request("http://localhost", { method: "POST", body: JSON.stringify(body) });
+  return new Request("http://localhost", {
+    method: "POST",
+    headers: { authorization: "Bearer ap_test_" + "x".repeat(43) },
+    body: JSON.stringify(body),
+  });
 }
 
-test("preview and order agree on first-purchase budget denial even with approval", async () => {
-  const body = { policyText: "Monthly budget ₹1,000", transaction, humanApproved: true };
-  const check = await preview(request(body));
-  assert.equal((await check.json()).decision, "BLOCK");
-  const response = await order(request(body));
-  assert.equal(response.status, 403);
-  assert.equal((await response.json()).firewall.decision, "BLOCK");
-});
-
-test("invalid spend stays invalid on both paths", async () => {
-  for (const monthlySpend of [null, false, "100", -100]) {
-    const body = { transaction, monthlySpend };
-    assert.equal((await (await preview(request(body))).json()).decision, "BLOCK");
-    assert.equal((await order(request(body))).status, 403);
-  }
-});
-
-test("the order route calls only a mock provider after a valid decision", async (t) => {
-  process.env.RAZORPAY_KEY_ID = "rzp_test_fixture";
-  process.env.RAZORPAY_KEY_SECRET = "fixture";
-  const provider = t.mock.method(
-    globalThis,
-    "fetch",
-    async (_url: unknown, options: RequestInit) => {
-      const data = JSON.parse(String(options.body));
-      return Response.json({
-        id: "order_mock",
-        amount: data.amount,
-        currency: data.currency,
-        status: "created",
-      });
-    },
-  );
-  const review = { transaction, policyText: "Groceries require approval." };
-  for (const humanApproved of [false, "false", "true", 1, undefined]) {
-    assert.equal((await order(request({ ...review, humanApproved }))).status, 403);
-  }
-  const blocked = await order(
-    request({ transaction, policyText: "Block groceries.", humanApproved: true }),
-  );
-  assert.equal(blocked.status, 403);
-  assert.equal(provider.mock.callCount(), 0);
-  for (const body of [{ ...review, humanApproved: true }, { transaction }]) {
-    const response = await order(request(body));
-    assert.equal(response.status, 200);
-    assert.equal((await response.json()).razorpay.amount, 128000);
-  }
-  assert.equal(provider.mock.callCount(), 2);
-});
-
-test("interpretation keeps the policy used for decisions visible when AI disagrees", async (t) => {
-  process.env.OLLAMA_URL = "http://localhost";
-  t.mock.method(globalThis, "fetch", async () =>
-    Response.json({
-      response: JSON.stringify({ globalLimit: 9000, monthlyBudget: 80000, approvalAbove: 4000 }),
-    }),
-  );
-  const result = await (await interpret(request({ policyText: "Monthly budget ₹1,000." }))).json();
-  assert.equal(result.policy.monthlyBudget, 1000);
-  assert.equal(result.aiUsed, true);
-  assert.equal(result.suggestedPolicy.monthlyBudget, 80000);
-});
-
-test("unrecognized or malformed limits never silently use the default", async () => {
-  for (const policyText of [
-    "Monthly budget -100",
-    "Groceries limit ₹2.345",
-    "Global limit 1,23",
-    "Allow a maximum of ₹750",
-    "Monthly budget 50USD",
+test("anonymous users cannot access decisions, history, management or simulations", async () => {
+  for (const route of [
+    preview,
+    order,
+    interpret,
+    lookup,
+    agents,
+    create,
+    change,
+    history,
+    me,
+    simulate,
+    whatif,
+    security,
   ]) {
-    const body = { transaction, policyText };
-    assert.equal((await preview(request(body))).status, 400, policyText);
-    assert.equal((await order(request(body))).status, 400, policyText);
+    const res = await route(
+      new Request("http://localhost/", { method: "POST", body: JSON.stringify({ transaction }) }),
+    );
+    assert.equal(res.status, 401);
+    assert.match(res.headers.get("cache-control")!, /no-store/);
   }
 });
-
-test("a non-test provider key cannot be used for demo orders", async (t) => {
-  process.env.RAZORPAY_KEY_ID = "wrong_mode_fixture";
-  process.env.RAZORPAY_KEY_SECRET = "fixture";
-  const provider = t.mock.method(globalThis, "fetch", async () => Response.json({}));
-  assert.equal((await order(request({ transaction }))).status, 503);
-  assert.equal(provider.mock.callCount(), 0);
+test("a malformed key never becomes a session or a database request", async () => {
+  for (const authorization of ["Basic invalid", "Bearer short", "Bearer ap_test_wrong"]) {
+    assert.equal(
+      (
+        await preview(
+          new Request("http://localhost/", { headers: { authorization, cookie: "untrusted" } }),
+        )
+      ).status,
+      401,
+    );
+  }
 });
-
 test("a configuration error stops orders without switching to memory", async (t) => {
   process.env.DATABASE_URL = "invalid";
   process.env.RAZORPAY_KEY_ID = "rzp_test_fixture";

@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
+import type { Actor } from "./access";
 import type { AttemptStatus, DecisionSource } from "../generated/prisma/client";
 import type { Decision, Policy, evaluate } from "./policy";
-import { database } from "./database";
+import { requireDb } from "./database";
 import { toPaise } from "./money";
 
 type Receipt = {
@@ -9,18 +9,16 @@ type Receipt = {
   source: DecisionSource;
   verdict: Decision;
   createdAt: Date;
-  storage: "memory" | "postgres";
+  storage: "postgres";
   status: AttemptStatus | null;
 };
 type Input = {
+  actor: Actor;
   transaction: Record<string, unknown>;
   monthlySpend?: unknown;
   policy: Policy;
   firewall: ReturnType<typeof evaluate>;
 } & ({ source: "PREVIEW" } | { source: "ORDER"; approved: boolean; sendToProvider: boolean });
-
-const shared = globalThis as typeof globalThis & { agentPayReceipts?: Map<string, Receipt> };
-const demo = (shared.agentPayReceipts ??= new Map<string, Receipt>());
 
 export async function recordDecision(input: Input): Promise<Receipt> {
   const { source, transaction: tx, policy, firewall, monthlySpend = 0 } = input;
@@ -30,22 +28,8 @@ export async function recordDecision(input: Input): Promise<Receipt> {
   if (pending && (verdict === "BLOCK" || (verdict === "REVIEW" && !approved))) {
     throw new Error("Attempt violates firewall decision.");
   }
-  const db = database();
+  const db = requireDb();
   const status = pending ? "PENDING" : null;
-  if (!db) {
-    const receipt: Receipt = {
-      id: randomUUID(),
-      createdAt: new Date(),
-      source,
-      verdict,
-      status,
-      storage: "memory",
-    };
-    demo.set(receipt.id, receipt);
-    if (demo.size > 100) demo.delete(demo.keys().next().value!);
-    return receipt;
-  }
-
   const amount = toPaise(tx.amount);
   const spent = toPaise(monthlySpend);
   const risk = tx.riskScore;
@@ -53,6 +37,8 @@ export async function recordDecision(input: Input): Promise<Receipt> {
   // Only project known fields. Never persist a whole request or a provider response.
   const row = await db.decisionRecord.create({
     data: {
+      ownerId: input.actor.ownerId,
+      agentId: input.actor.agentId,
       source,
       verdict,
       policy,
@@ -74,25 +60,17 @@ export async function recordDecision(input: Input): Promise<Receipt> {
 type Outcome = { status: "CREATED"; providerOrderId: string } | { status: "UNKNOWN" | "REJECTED" };
 
 export async function finishAttempt(receipt: Receipt, outcome: Outcome) {
-  const db = database();
-  if (db) {
-    await db.orderAttempt.update({
-      where: { decisionId: receipt.id, status: "PENDING" },
-      data: outcome,
-    });
-  } else {
-    const saved = demo.get(receipt.id);
-    if (saved) saved.status = outcome.status;
-  }
+  const db = requireDb();
+  await db.orderAttempt.update({
+    where: { decisionId: receipt.id, status: "PENDING" },
+    data: outcome,
+  });
   return { ...receipt, status: outcome.status };
 }
 
-// Until accounts exist, expose only a minimal receipt by its random ID.
-export async function findReceipt(id: string): Promise<Receipt | null> {
-  const db = database();
-  if (!db) return demo.get(id) ?? null;
-  const row = await db.decisionRecord.findUnique({
-    where: { id },
+export async function findReceipt(id: string, actor: Actor): Promise<Receipt | null> {
+  const row = await requireDb().decisionRecord.findFirst({
+    where: { id, ownerId: actor.ownerId, ...(actor.agentId ? { agentId: actor.agentId } : {}) },
     select: {
       id: true,
       source: true,

@@ -44,7 +44,14 @@ model DecisionRecord {
   policy          Json           @db.JsonB
   checks          Json           @db.JsonB
   attempt         OrderAttempt?
+  // Null ownership is reserved for pre-Stage 2 decisions.
+  ownerId         String?
+  owner           User?          @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  agentId         String?        @db.Uuid
+  agent           Agent?         @relation(fields: [agentId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: NoAction)
 
+  @@index([ownerId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([agentId, ownerId])
   @@index([source, createdAt(sort: Desc)])
 }
 
@@ -58,4 +65,87 @@ model OrderAttempt {
   updatedAt       DateTime       @updatedAt @db.Timestamptz(3)
 
   @@index([status, updatedAt])
+}
+
+// Better Auth email/password accounts and database sessions.
+model User {
+  id            String           @id
+  name          String
+  email         String           @unique
+  emailVerified Boolean          @default(false)
+  image         String?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+  agents        Agent[]
+  decisions     DecisionRecord[]
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+}
+
+enum AgentRole {
+  EVALUATOR
+  TEST_OPERATOR
+}
+
+model Agent {
+  id         String           @id @default(uuid()) @db.Uuid
+  ownerId    String
+  owner      User             @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  name       String           @db.VarChar(64)
+  role       AgentRole        @default(EVALUATOR)
+  policyText String           @db.VarChar(2000)
+  keyDigest  String?          @unique
+  keyHint    String
+  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
+  rotatedAt  DateTime?        @db.Timestamptz(3)
+  revokedAt  DateTime?        @db.Timestamptz(3)
+  decisions  DecisionRecord[]
+
+  @@unique([id, ownerId])
+  @@index([ownerId, createdAt(sort: Desc)])
 }

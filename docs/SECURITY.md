@@ -10,6 +10,8 @@ The critical authorization boundary is the server-side firewall immediately befo
 
 ### Controls demonstrated
 
+- Database-backed owner sessions and role-scoped, revocable agent keys
+- Owner checks on reads and writes, including history pagination
 - Absolute per-transaction cap
 - Category-level autonomous allowances
 - Explicit human-review gate
@@ -26,13 +28,14 @@ The critical authorization boundary is the server-side firewall immediately befo
 
 A browser request cannot directly select the firewall decision. The Razorpay route evaluates the transaction independently and only proceeds for a server-side `ALLOW`, or a server-side `REVIEW` accompanied by an approval signal.
 
-The demo checks the supplied values but still accepts policy text, transaction details, risk score and previous spending from the caller. Omitting prior spend means zero. There is no authenticated agent identity or persistent budget ledger.
+The server derives the owner from a session or active agent key. Owners can submit policies, prior spend and a boolean approval. Agents use the stored policy, start with zero prior spend and cannot approve a review. All callers still supply transaction details and risk scores. There is no cumulative ledger. A signed-in owner can send `humanApproved: true` on a new request. That signal is reusable and is not bound to an earlier review.
 
-The current prototype's approval signal must be the boolean `true` for a review and is **not an authenticated identity assertion**. In production, approval must be tied to an authenticated user, authorization scope, transaction fingerprint, and one-time approval token.
+## Credential and receipt access
 
-## Receipt access
-
-The public API only returns a minimal receipt to callers with its UUID. Anyone holding that URL can read the timestamp, verdict, source, storage mode and attempt status. It excludes merchant data, amounts, policy details, provider IDs and checks. Do not treat the URL as authenticated user access. Use only synthetic data. The Postgres store has no automatic retention policy yet. An unconfigured demo keeps at most 100 temporary receipts per process.
+- Better Auth manages password hashing and database sessions. Browser writes require the configured origin. Use HTTPS outside loopback and keep the auth secret stable and private.
+- A bearer key grants the agent's privileges to anyone who holds it. Use a separate key per integration. Avoid logging cookies, authorization headers or issuance responses. Revoke a lost key. Revocation affects subsequent authentication checks and cannot recall an in-flight provider request.
+- A receipt requires its owner or original agent. Legacy rows remain unassigned. History and agent management are owner-only. PostgreSQL has no automatic retention policy yet. Guest previews run locally.
+- Registration is open without email verification. Use synthetic data and isolated test credentials. Anyone who can register can request test orders against the configured sandbox. Avoid enabling shared provider credentials on a public instance. Configure trusted proxy headers and shared rate limiting before scaling out.
 
 ## AI trust boundary
 
@@ -48,12 +51,12 @@ This demonstrates decision integrity at the application boundary. It is not a co
 
 ## What this prototype does not claim
 
-This project is not a production security certification, fraud model, or complete penetration test. Its simulation data is synthetic, its database records can be modified by a privileged operator, its approval signal is not authenticated, and its policy language is intentionally constrained.
+This project is not a production security certification, fraud model, or complete penetration test. Its simulation data is synthetic, its database records can be modified by a privileged operator, approval is not bound to a specific immutable intent, and its policy language is intentionally constrained.
 
 ## Production hardening roadmap
 
-1. Authenticate and cryptographically identify each agent.
-2. Authenticate human approvers and bind approval to an exact transaction/policy hash.
+1. Add email verification, recovery, agent key expiry and account-level quotas.
+2. Bind approval to an exact transaction/policy hash.
 3. Persist policy versions and make every authorization decision version-addressable.
 4. Store audit records in tamper-evident durable storage.
 5. Add idempotency keys and replay protection around payment execution.
