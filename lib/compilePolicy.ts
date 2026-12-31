@@ -47,10 +47,12 @@ function parseAmount(raw: string, unit?: string) {
   return scaled / 100;
 }
 
-export function compilePolicy(text: string): Policy {
+export function compilePolicy(text: string, requireRule = false): Policy {
+  let recognized = false;
   const policy = structuredClone(defaultPolicy);
   const source = text.toLowerCase().replace(/\s+/g, " ");
   for (const match of Array.from(source.matchAll(money))) {
+    recognized = true;
     const start = match.index ?? 0;
     const before = source.slice(Math.max(0, start - 80), start);
     const after = source.slice(start + match[0].length, start + match[0].length + 48);
@@ -91,6 +93,16 @@ export function compilePolicy(text: string): Policy {
     );
     if (block.test(source)) policy.blockedCategories.push(category);
     if (review.test(source)) policy.categoryLimits[category] = 0;
+  }
+  if (
+    requireRule &&
+    !recognized &&
+    !policy.blockedCategories.length &&
+    !Object.values(policy.categoryLimits).includes(0)
+  ) {
+    throw new PolicyError(
+      "No supported rule found. Try ‘Monthly budget ₹1,000’ or ‘Block electronics’.",
+    );
   }
   return policy;
 }

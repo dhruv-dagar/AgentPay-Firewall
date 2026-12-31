@@ -149,7 +149,16 @@ test("test operators can request allowed orders but cannot approve a review", as
   assert.equal(provider.mock.callCount(), 1);
 });
 test("history pagination keeps ties stable and excludes ownerless inserts", async () => {
+  const policy = await db.spendingPolicy.create({
+    data: {
+      name: "Page test",
+      ownerId: bob.id,
+      versions: { create: { number: 1, policyText: "Block groceries.", rules: {} } },
+    },
+    include: { versions: true },
+  });
   const data = {
+    policyVersionId: policy.versions[0].id,
     source: "PREVIEW" as const,
     verdict: "BLOCK" as const,
     requestedReview: false,

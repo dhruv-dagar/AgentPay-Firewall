@@ -1,6 +1,6 @@
 # Stage 0 | Explaining a payment decision
 
-> Historical walkthrough. For current setup, session requirements and receipt access see [Stage 2](STAGE_2.md).
+> Historical walkthrough. For current setup, session requirements and receipt access see [Stage 3](STAGE_3.md).
 
 ## The 45-second answer
 

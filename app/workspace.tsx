@@ -1,6 +1,8 @@
 "use client";
 import { useState, useEffect, useRef, type FormEvent, type ReactNode } from "react";
 import { ShieldCheck, KeyRound, Bot, History as Clock, ArrowRight, Copy } from "lucide-react";
+import { api, reason } from "./client";
+import { Policies, PolicyOptions, type SavedPolicy } from "./policies";
 import "./identity.css";
 
 type User = { name: string; email: string; ownerId: string };
@@ -9,7 +11,7 @@ type Agent = {
   name: string;
   role: "EVALUATOR" | "TEST_OPERATOR";
   keyHint: string;
-  policyText: string;
+  policy: Pick<SavedPolicy, "name" | "id" | "currentVersion">;
   revokedAt: string | null;
 };
 type Row = {
@@ -20,25 +22,10 @@ type Row = {
   createdAt: string;
   verdict: string;
   agent: { name: string } | null;
+  policyVersion: { number: number; policy: { name: string } } | null;
   attempt: { status: string } | null;
 };
-const tabs = ["Firewall", "Agents", "History"] as const;
-function reason(e: unknown) {
-  return e instanceof Error ? e.message : "Request failed.";
-}
-async function api(path: string, body?: object, method = body ? "POST" : "GET") {
-  const res = await fetch("/api/" + path, {
-    method,
-    cache: "no-store",
-    headers: { "Content-Type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (res.status === 401 && !path.startsWith("auth/"))
-    window.dispatchEvent(new Event("session-ended"));
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error || "Request failed.");
-  return data;
-}
+const tabs = ["Firewall", "Policies", "Agents", "History"] as const;
 function brand() {
   return (
     <div className="logo">
@@ -52,14 +39,21 @@ export function Workspace({
   children,
 }: {
   initialPolicy: string;
-  children: (demo: boolean, expire: () => void) => ReactNode;
+  children: (
+    demo: boolean,
+    expire: () => void,
+    selectedId: string,
+    manage: () => void,
+  ) => ReactNode;
 }) {
   const [user, setUser] = useState<User | null>(),
     [demo, setDemo] = useState(false);
   const [tab, setTab] = useState<(typeof tabs)[number]>("Firewall");
   const [error, setError] = useState("");
   const changes = useRef<BroadcastChannel | null>(null);
+  const [selectedId, setSelectedId] = useState("");
   function reset() {
+    setSelectedId("");
     setUser(null);
     setDemo(false);
     setTab("Firewall");
@@ -148,7 +142,15 @@ export function Workspace({
         </p>
       )}
       {tab === "Firewall" ? (
-        children(demo, reset)
+        children(demo, reset, selectedId, () => setTab("Policies"))
+      ) : tab === "Policies" ? (
+        <Policies
+          initialPolicy={initialPolicy}
+          onUse={(id) => {
+            setSelectedId(id);
+            setTab("Firewall");
+          }}
+        />
       ) : tab === "Agents" ? (
         <Agents initialPolicy={initialPolicy} />
       ) : (
@@ -263,8 +265,12 @@ function Agents({ initialPolicy }: { initialPolicy: string }) {
     [error, setError] = useState("");
   const [busy, setBusy] = useState(false),
     [copied, setCopied] = useState(false);
+  const [policies, setPolicies] = useState<SavedPolicy[]>([]);
+  const [existing, setExisting] = useState("");
   async function refresh() {
-    setAgents((await api("agents")).agents);
+    const [agents, policies] = await Promise.all([api("agents"), api("policies")]);
+    setAgents(agents.agents);
+    setPolicies(policies.policies);
   }
   useEffect(() => {
     refresh().catch((e) => setError(reason(e)));
@@ -278,6 +284,7 @@ function Agents({ initialPolicy }: { initialPolicy: string }) {
       setKey(data.key || "");
       setCopied(false);
       form?.reset();
+      if (form) setExisting("");
       window.scrollTo(0, 0);
       await refresh();
     } catch (e) {
@@ -352,10 +359,23 @@ function Agents({ initialPolicy }: { initialPolicy: string }) {
           </label>
           <label>
             Spending policy
-            <textarea name="policyText" required maxLength={2000} defaultValue={initialPolicy} />
+            <select
+              value={existing}
+              onChange={(e) => setExisting(e.target.value)}
+              name={existing ? "policyId" : undefined}
+            >
+              <option value="">Create a dedicated policy</option>
+              <PolicyOptions policies={policies} />
+            </select>
           </label>
+          {!existing && (
+            <label>
+              Policy text
+              <textarea name="policyText" required maxLength={2000} defaultValue={initialPolicy} />
+            </label>
+          )}
           <small>
-            Role and policy stay fixed for this agent. Neither role can approve a review. Monthly
+            Agents follow the latest published version. Neither role can approve a review. Monthly
             spend starts at zero for each request in this demo.
           </small>
           <button className="primary full" disabled={busy || !!key}>
@@ -381,10 +401,39 @@ function Agents({ initialPolicy }: { initialPolicy: string }) {
                 <p>
                   {agent.role === "EVALUATOR" ? "Evaluator" : "Test operator"} · ••••{agent.keyHint}
                 </p>
-                <details>
-                  <summary>View policy</summary>
-                  <p>{agent.policyText}</p>
-                </details>
+                <p className="boundPolicy">
+                  {agent.policy?.name} · v{agent.policy?.currentVersion}
+                </p>
+                {!agent.revokedAt && policies.length > 1 && (
+                  <details>
+                    <summary>Change policy</summary>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const policyId = new FormData(e.currentTarget).get("policyId");
+                        if (
+                          policyId !== agent.policy.id &&
+                          confirm("Apply this policy to future requests from " + agent.name + "?")
+                        )
+                          save({ id: agent.id, action: "assign", policyId });
+                      }}
+                    >
+                      <label>
+                        Assign policy
+                        <select
+                          key={agent.policy.id}
+                          name="policyId"
+                          defaultValue={agent.policy.id}
+                        >
+                          <PolicyOptions policies={policies} />
+                        </select>
+                      </label>
+                      <button className="plain" disabled={busy || !!key}>
+                        Apply policy
+                      </button>
+                    </form>
+                  </details>
+                )}
                 {!agent.revokedAt && (
                   <>
                     <button
@@ -457,6 +506,11 @@ function History() {
             <div>
               <b>{row.merchant || "Unknown merchant"}</b>
               <small>{new Date(row.createdAt).toLocaleString()}</small>
+              <small className="boundPolicy">
+                {row.policyVersion
+                  ? row.policyVersion.policy.name + " · v" + row.policyVersion.number
+                  : "Legacy snapshot"}
+              </small>
             </div>
             <div>
               {row.agent ? "Agent · " + row.agent.name : "Owner"}

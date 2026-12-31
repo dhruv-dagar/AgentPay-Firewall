@@ -50,6 +50,11 @@ model DecisionRecord {
   agentId         String?        @db.Uuid
   agent           Agent?         @relation(fields: [agentId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: NoAction)
 
+  // Stage 1/2 records retain the original JSON snapshot without invented version IDs.
+  policyVersionId String?        @db.Uuid
+  policyVersion   PolicyVersion? @relation(fields: [policyVersionId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: NoAction)
+
+  @@index([policyVersionId, ownerId])
   @@index([ownerId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([agentId, ownerId])
   @@index([source, createdAt(sort: Desc)])
@@ -78,6 +83,7 @@ model User {
   updatedAt     DateTime         @updatedAt
   sessions      Session[]
   accounts      Account[]
+  policies      SpendingPolicy[]
   agents        Agent[]
   decisions     DecisionRecord[]
 }
@@ -133,19 +139,54 @@ enum AgentRole {
 }
 
 model Agent {
-  id         String           @id @default(uuid()) @db.Uuid
-  ownerId    String
-  owner      User             @relation(fields: [ownerId], references: [id], onDelete: Restrict)
-  name       String           @db.VarChar(64)
-  role       AgentRole        @default(EVALUATOR)
-  policyText String           @db.VarChar(2000)
-  keyDigest  String?          @unique
-  keyHint    String
-  createdAt  DateTime         @default(now()) @db.Timestamptz(3)
-  rotatedAt  DateTime?        @db.Timestamptz(3)
-  revokedAt  DateTime?        @db.Timestamptz(3)
-  decisions  DecisionRecord[]
+  id               String           @id @default(uuid()) @db.Uuid
+  ownerId          String
+  owner            User             @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  name             String           @db.VarChar(64)
+  role             AgentRole        @default(EVALUATOR)
+  legacyPolicyText String?          @map("policyText") @db.VarChar(2000)
+  policyId         String?          @db.Uuid
+  policy           SpendingPolicy?  @relation(fields: [policyId, ownerId], references: [id, ownerId], onDelete: Restrict, onUpdate: NoAction)
+  keyDigest        String?          @unique
+  keyHint          String
+  createdAt        DateTime         @default(now()) @db.Timestamptz(3)
+  rotatedAt        DateTime?        @db.Timestamptz(3)
+  revokedAt        DateTime?        @db.Timestamptz(3)
+  decisions        DecisionRecord[]
+
+  @@unique([id, ownerId])
+  @@index([policyId, ownerId])
+  @@index([ownerId, createdAt(sort: Desc)])
+}
+
+// Policy identity stays stable when an owner publishes a replacement.
+model SpendingPolicy {
+  id             String          @id @default(uuid()) @db.Uuid
+  ownerId        String
+  owner          User            @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+  name           String          @db.VarChar(96)
+  currentVersion Int             @default(1)
+  createdAt      DateTime        @default(now()) @db.Timestamptz(3)
+  versions       PolicyVersion[]
+  agents         Agent[]
 
   @@unique([id, ownerId])
   @@index([ownerId, createdAt(sort: Desc)])
+}
+
+model PolicyVersion {
+  id            String           @id @default(uuid()) @db.Uuid
+  ownerId       String
+  policyId      String           @db.Uuid
+  policy        SpendingPolicy   @relation(fields: [policyId, ownerId], references: [id, ownerId], onDelete: Cascade, onUpdate: NoAction)
+  number        Int
+  policyText    String           @db.VarChar(2000)
+  rules         Json             @db.JsonB
+  schemaVersion Int              @default(1)
+  restoredFrom  Int?
+  createdAt     DateTime         @default(now()) @db.Timestamptz(3)
+  decisions     DecisionRecord[]
+
+  @@unique([policyId, number])
+  @@unique([id, ownerId])
 }

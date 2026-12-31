@@ -1,6 +1,6 @@
 # Stage 1 | Keeping a decision after a restart
 
-> Historical walkthrough. For current setup, session requirements and receipt access see [Stage 2](STAGE_2.md).
+> Historical walkthrough. For current setup, session requirements and receipt access see [Stage 3](STAGE_3.md).
 
 ## The one-minute interview answer
 

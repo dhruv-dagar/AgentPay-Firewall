@@ -1,5 +1,7 @@
 # Stage 2 · Accounts, agent identities and private history
 
+> Historical walkthrough. Stage 3 changes how owners select policies and how agents receive updates. Use the [current upgrade guide](STAGE_3.md) for the latest branch.
+
 ## A 45-second interview answer
 
 > In Stage 1 I could explain why a payment was blocked, but I couldn't prove who submitted it. In Stage 2 I gave people database sessions and agents separate, revocable keys. Each request goes through three checks. Who is calling? Can that role do this action? Does this particular record belong to them? For example, two agents can both evaluate payments, but each can only read its own receipts. Their owner can see both. I tested that using two accounts, two agents and real PostgreSQL constraints. All provider calls in the tests use mocks.

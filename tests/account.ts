@@ -53,6 +53,7 @@ export async function cleanup() {
       db.orderAttempt.deleteMany({ where: { decision: { ownerId } } }),
       db.decisionRecord.deleteMany({ where: { ownerId } }),
       db.agent.deleteMany({ where: { ownerId } }),
+      db.spendingPolicy.deleteMany({ where: { ownerId } }),
       db.user.deleteMany({ where: { id: ownerId } }),
     ]);
   } finally {

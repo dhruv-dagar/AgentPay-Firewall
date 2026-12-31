@@ -2,7 +2,9 @@
 import { Workspace } from "./workspace";
 import { compilePolicy, evaluate as evaluateLocal } from "@/lib/policy";
 import { runSimulation } from "@/lib/simulation";
-import { useState } from "react";
+import { useState, useEffect, type ReactNode } from "react";
+import { PolicyOptions, type SavedPolicy } from "./policies";
+import { api, reason } from "./client";
 type Tx = {
   label: string;
   merchant: string;
@@ -59,14 +61,90 @@ const initialPolicy =
 export default function Home() {
   return (
     <Workspace initialPolicy={initialPolicy}>
-      {(demo, expire) => <Dashboard demo={demo} expire={expire} />}
+      {(demo, expire, selectedId, manage) =>
+        demo ? (
+          <Dashboard demo expire={expire} />
+        ) : (
+          <OwnerDashboard selectedId={selectedId} manage={manage} expire={expire} />
+        )
+      }
     </Workspace>
   );
 }
 
-function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
+function OwnerDashboard({
+  selectedId,
+  manage,
+  expire,
+}: {
+  selectedId: string;
+  manage: () => void;
+  expire: () => void;
+}) {
+  const [list, setList] = useState<SavedPolicy[]>(),
+    [id, setId] = useState(selectedId),
+    [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    api("policies")
+      .then(({ policies }) => {
+        if (live) {
+          setList(policies);
+          setId(selectedId || policies[0]?.id || "");
+        }
+      })
+      .catch((e) => {
+        if (live) setError(reason(e));
+      });
+    return () => {
+      live = false;
+    };
+  }, [selectedId]);
+  if (!list)
+    return (
+      <main className="wrap" role="status">
+        {error || "Loading policies…"}
+      </main>
+    );
+  const selected = list.find((p) => p.id === id);
+  const picker = (
+    <div className="identity picker">
+      <label>
+        Evaluation policy
+        <select value={id} onChange={(e) => setId(e.target.value)}>
+          <option value="">Local draft</option>
+          <PolicyOptions policies={list} />
+        </select>
+      </label>
+      <small>
+        {selected
+          ? "Published rules are read-only here."
+          : "Draft previews stay in this browser. Publish a policy to save receipts and request test orders."}
+      </small>
+      <button className="plain full" onClick={manage}>
+        {list.length ? "Manage policies" : "Create a policy"}
+      </button>
+    </div>
+  );
+  return <Dashboard key={id} demo={false} expire={expire} selected={selected} picker={picker} />;
+}
+
+function Dashboard({
+  demo,
+  expire,
+  selected,
+  picker,
+}: {
+  demo: boolean;
+  expire: () => void;
+  selected?: SavedPolicy;
+  picker?: ReactNode;
+}) {
   const [error, setError] = useState("");
-  const [policy, setPolicy] = useState(initialPolicy);
+  const [policy, setPolicy] = useState(selected?.versions[0].policyText ?? initialPolicy);
+  const binding = selected
+    ? { policyId: selected.id, expectedVersion: selected.currentVersion }
+    : null;
   const [tx, setTx] = useState(samples[0]),
     [result, setResult] = useState<any>(),
     [simulation, setSimulation] = useState<any>(),
@@ -80,7 +158,7 @@ function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
     [securityTesting, setSecurityTesting] = useState(false);
   async function post(path: string, body: any) {
     setError("");
-    if (demo) {
+    if (demo || (!selected && path === "/api/evaluate")) {
       const rules = compilePolicy(body.policyText);
       switch (path) {
         case "/api/evaluate":
@@ -115,7 +193,10 @@ function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
     setExecution(null);
     setResult(null);
     try {
-      const d = await post("/api/evaluate", { policyText: policy, transaction: tx });
+      const d = await post("/api/evaluate", {
+        ...(binding ?? { policyText: policy }),
+        transaction: tx,
+      });
       setResult(d);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Request failed");
@@ -166,7 +247,7 @@ function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
         requiresApproval: Boolean(tx.requiresApproval),
       };
       const d = await post("/api/razorpay/order", {
-        policyText: policy,
+        ...binding,
         transaction: safe,
         humanApproved: approved,
       });
@@ -251,7 +332,9 @@ function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
         <div className="grid">
           <section className="card">
             <Title n="01" h="Define financial policy" s="Human intent → enforceable controls" />
+            {picker}
             <textarea
+              readOnly={!!selected}
               aria-label="Financial policy"
               disabled={pending}
               value={policy}
@@ -376,7 +459,7 @@ function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
                     </div>
                   ))}
                 </div>
-                {!demo &&
+                {selected &&
                   result.decision === "ALLOW" &&
                   !success &&
                   execution?.executed !== null && (
@@ -388,7 +471,7 @@ function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
                       Execute {money(tx.amount)} via Razorpay →
                     </button>
                   )}
-                {!demo && result.decision === "REVIEW" && !execution && (
+                {selected && result.decision === "REVIEW" && !execution && (
                   <div className="approval">
                     <b>HUMAN-IN-THE-LOOP GATE</b>
                     <strong>Human approval required</strong>
@@ -435,7 +518,7 @@ function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
             {result?.receipt && (
               <p>
                 <a href={"/api/audit?id=" + result.receipt.id} target="_blank" rel="noreferrer">
-                  View decision receipt ↗
+                  View decision receipt · v{result.receipt.policyVersion.number} ↗
                 </a>
               </p>
             )}
@@ -453,7 +536,13 @@ function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
                   "POLICY_COMPILED",
                   "RISK_EVALUATED",
                   "POLICY_DECISION",
-                  demo ? "DEMO_ONLY" : result.receipt ? "AUDIT_SAVED" : "AUDIT_UNCONFIRMED",
+                  demo
+                    ? "DEMO_ONLY"
+                    : !selected
+                      ? "LOCAL_DRAFT"
+                      : result.receipt
+                        ? "AUDIT_SAVED"
+                        : "AUDIT_UNCONFIRMED",
                 ].map((x, i) => (
                   <div key={x}>
                     <i>{i + 1}</i>
@@ -468,7 +557,7 @@ function Dashboard({ demo, expire }: { demo: boolean; expire: () => void }) {
                               ? `Risk score ${tx.riskScore}/100 evaluated`
                               : i === 3
                                 ? `Final decision: ${result.decision}`
-                                : demo
+                                : !selected
                                   ? "Local preview only"
                                   : result.receipt
                                     ? "Saved in PostgreSQL"

@@ -1,3 +1,4 @@
+import { GET as policies, POST as publish, PATCH as revise } from "../app/api/policies/route";
 import { POST as security } from "../app/api/security-test/route";
 import { POST as whatif } from "../app/api/whatif/route";
 import { POST as simulate } from "../app/api/simulate/route";
@@ -47,6 +48,9 @@ test("anonymous users cannot access decisions, history, management or simulation
     simulate,
     whatif,
     security,
+    policies,
+    publish,
+    revise,
   ]) {
     const res = await route(
       new Request("http://localhost/", { method: "POST", body: JSON.stringify({ transaction }) }),

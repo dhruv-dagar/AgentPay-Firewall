@@ -6,7 +6,7 @@
 
 AgentPay Firewall is a server-side financial control plane for autonomous AI payment agents. It sits between an AI agent and a payment API, translating natural-language spending policies into enforceable controls and deciding whether each transaction is **ALLOW**, **REVIEW**, or **BLOCK** before payment execution.
 
-[Stage 0 · Policy engine](docs/STAGE_0.md) · [Stage 1 · PostgreSQL, Prisma and interview walkthrough](docs/STAGE_1.md) · [Stage 2 · Accounts, agents and interview walkthrough](docs/STAGE_2.md)
+[Stage 0 · Policy engine](docs/STAGE_0.md) · [Stage 1 · PostgreSQL, Prisma and interview walkthrough](docs/STAGE_1.md) · [Stage 2 · Accounts, agents and interview walkthrough](docs/STAGE_2.md) · [Stage 3 · Policy versions and interview guide](docs/STAGE_3.md)
 
 ## Why this exists
 
@@ -56,7 +56,7 @@ AI / deterministic policy interpretation
 
 **The AI never gets authority to move the money.**
 
-Before creating a Razorpay test order, the server ignores claimed decisions and independently compiles and evaluates the submitted policy. Owners can supply policy text, prior spend and a boolean approval. Agents inherit an owner-defined policy and cannot supply any of these fields. Transaction details and risk scores still come from the caller. Use synthetic data only.
+Owners publish named spending policies. The server compiles supported rules and validates their structure with Zod. Before each saved decision it reads the active version from PostgreSQL. Agents cannot supply a policy, version, prior spend or approval. Owners select a saved policy and specify the version they reviewed. Stale requests receive HTTP 409. Risk scores still come from callers, and an owner can still submit prior spend and a boolean approval. Use synthetic data only.
 
 ## 🔗 Links
 
@@ -66,7 +66,8 @@ Before creating a Razorpay test order, the server ignores claimed decisions and 
 ## Key capabilities
 
 - Email/password accounts, database sessions and private history
-- Scoped agent API keys with rotation, permanent revocation and a fixed policy
+- Scoped agent API keys with rotation, permanent revocation and owner-managed policies
+- Immutable policy revisions, change previews, conflict detection and restore as a new version
 - Browser-only guest demo with local sample decisions and simulations
 - Natural-language spending policy interpretation
 - Deterministic server-side policy enforcement
@@ -115,7 +116,7 @@ The dashboard displays deterministic rules. An optional Ollama suggestion is sho
 
 1. The LLM can help interpret natural-language policy.
 2. Deterministic policy logic remains the authorization boundary.
-3. The server recompiles and evaluates the policy for payment execution.
+3. The server loads and validates the active compiled snapshot and independently evaluates the order.
 4. A browser-supplied decision is never sufficient to authorize a payment.
 5. `REVIEW` requires an explicit human approval signal.
 6. `BLOCK` prevents the Razorpay call.
@@ -163,7 +164,7 @@ These figures describe the included synthetic test policy and dataset; they are 
 
 ## Automated tests
 
-The 28 database-independent Node tests cover rule compilation, monetary boundaries, decision precedence, the simulation and API routes. Provider and model calls are mocked. No keys are required for the tests.
+The 32 database-independent Node tests cover rule compilation, monetary boundaries, decision precedence, the simulation and API routes. Provider and model calls are mocked. No keys are required for the tests.
 
 Run locally with:
 
@@ -172,7 +173,7 @@ npm ci
 npm test
 ```
 
-Twenty additional tests exercise real account sessions, agent permissions, private history and database constraints on migrated PostgreSQL, with mocked provider calls. Run them with `npm run test:db` using a local test database. They delete only their own records. CI uses an isolated PostgreSQL service.
+Twenty-six additional tests exercise policy publication, concurrent edits, rollback, real account sessions, agent permissions, private history and database constraints on migrated PostgreSQL, with mocked provider calls. Run them with `npm run test:db` using a local test database. They delete only their own records. CI uses an isolated PostgreSQL service.
 
 ## Tech stack
 
@@ -191,6 +192,7 @@ app/
     agents/            # registration, list, rotation and revocation
     auth/              # Better Auth registration, login and logout
     me/                # current owner
+    policies/          # create, publish, restore and read version history
     history/           # account-scoped decision history
     audit/             # account or agent receipt lookup by UUID
     evaluate/          # policy + transaction evaluation
@@ -210,6 +212,8 @@ lib/
   decisions.ts         # decision records and provider attempts
   money.ts             # rupees to integer paise
   policy.ts            # deterministic evaluator and public exports
+  policies.ts          # shared creation logic and query projections
+  policySchema.ts      # Zod request and snapshot schemas
   simulation.ts        # independent synthetic scenarios
 prisma/
   schema.prisma        # relational data model
@@ -219,6 +223,8 @@ tests/
   policy.test.ts       # original authorization cases
   regression.test.ts   # parser, boundaries and simulation
   routes.test.ts       # anonymous access and outage handling
+  schema.test.ts       # validation of rules and publication requests
+  policies.integration.ts # ownership, concurrency, rollback and enforcement
   identity.integration.ts # sessions, isolation and agent lifecycle
 docs/
   ARCHITECTURE.md      # system architecture and lifecycle
@@ -226,6 +232,7 @@ docs/
   STAGE_0.md           # decisions, trade-offs and manual verification
   STAGE_1.md           # persistence, failure modes and interview questions
   STAGE_2.md           # permissions, key lifecycle and interview questions
+  STAGE_3.md           # versioning, upgrade, API and demo
 ```
 
 ## Running locally
@@ -259,7 +266,7 @@ npm run test:db
 
 For an existing database, skip the Compose commands and use its connection string. Run integration tests only on a development or test database. The local Compose password is for loopback development only. Prisma generates the client on install. If install scripts were disabled, run `npm run db:generate`.
 
-Use **Explore demo** for local previews and simulations without an account. This mode never saves decisions or requests orders. The workspace requires PostgreSQL. Run `npm run auth:setup` once to add missing auth settings to the ignored `.env.local`. Open the exact origin in `BETTER_AUTH_URL` (default `http://localhost:3000`). See the [Stage 2 setup and API examples](docs/STAGE_2.md).
+Use **Explore demo** for local previews and simulations without an account. This mode never saves decisions or requests orders. The workspace requires PostgreSQL. Run `npm run auth:setup` once to add missing auth settings to the ignored `.env.local`. Open the exact origin in `BETTER_AUTH_URL` (default `http://localhost:3000`). For upgrades, stop the old application first. Use `npm run db:migrate` so the SQL migration and Stage 2 agent conversion both run. See the [Stage 3 upgrade and API examples](docs/STAGE_3.md).
 
 Optional Razorpay test credentials and Ollama settings can stay in `.env.local`. Keep secrets out of Git.
 
@@ -280,19 +287,19 @@ npm start
 
 ## Recommended project walkthrough
 
-1. Register an account, create an evaluator under **Agents**, and show the policy attached to it.
+1. Register an account, publish the example under **Policies**, then select **Use in Firewall**. Attach an evaluator to this same policy in **Agents**.
 2. Run a safe grocery transaction → `ALLOW` → Razorpay Test Mode order.
 3. Run an electronics transaction → `REVIEW` → human approval → Razorpay Test Mode order.
 4. Run an over-limit/high-risk transaction → `BLOCK` → Razorpay is not called.
 5. Run the firewall integrity test → forged frontend `ALLOW` is rejected by the server.
 6. Run the 120-transaction simulation and explain the measured metrics.
-7. Check **History**, rotate the agent key, then verify that its earlier key fails.
+7. Lower the monthly budget to ₹1,000. Repeat the grocery preview and restore v1 as v3. Check each version in **History**.
 
 ## Limitations and production roadmap
 
 This portfolio prototype uses synthetic data and a limited policy language. PostgreSQL provides persistent decision records. Transaction-bound approval, trusted spending history, retry deduplication and tamper-evident logging remain open problems.
 
-A production version would add persistent tamper-evident audit storage, verified email and account recovery, stronger policy schemas/versioning, persistent budget accounting, replay/idempotency controls, comprehensive automated security testing, observability, rate limiting, and production-grade secret management.
+A production version would add persistent tamper-evident audit storage, verified email and account recovery, a broader policy language, persistent budget accounting, replay/idempotency controls, comprehensive automated security testing, observability, rate limiting, and production-grade secret management.
 
 ## License
 

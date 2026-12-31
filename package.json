@@ -6,13 +6,13 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --import tsx --test tests/policy.test.ts tests/regression.test.ts tests/routes.test.ts",
+    "test": "node --import tsx --test tests/policy.test.ts tests/regression.test.ts tests/routes.test.ts tests/schema.test.ts",
     "postinstall": "prisma generate",
     "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate deploy",
+    "db:migrate": "prisma migrate deploy && node --import tsx scripts/migrate-policies.ts",
     "db:status": "prisma migrate status",
     "db:studio": "prisma studio",
-    "test:db": "node --import tsx --test tests/database.integration.ts tests/identity.integration.ts",
+    "test:db": "node --import tsx --test tests/database.integration.ts tests/identity.integration.ts tests/policies.integration.ts",
     "auth:setup": "node scripts/setup-auth.mjs"
   },
   "dependencies": {
@@ -24,7 +24,8 @@
     "next": "16.5.3",
     "pg": "^8.16.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.10.1",

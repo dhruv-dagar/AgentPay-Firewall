@@ -265,3 +265,155 @@
     text-align: left;
   }
 }
+.identity .boundPolicy,
+.boundPolicy,
+.record .boundPolicy {
+  color: var(--accent);
+}
+.identity.picker {
+  margin-bottom: 14px;
+}
+.identity.picker .plain {
+  margin-top: 7px;
+}
+.policyLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.68fr) minmax(0, 1.38fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 20px;
+  overflow-wrap: anywhere;
+}
+.policyLayout .primary svg {
+  color: inherit;
+}
+.policyLayout aside button {
+  display: block;
+  width: 100%;
+  margin-bottom: 10px;
+}
+.policyLayout .policyLink {
+  padding: 16px;
+  text-align: left;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.policyLink small {
+  margin-top: 6px;
+}
+.policyLayout .policyLink:hover,
+.policyLayout .policyLink[aria-current] {
+  background: #12281e;
+  border-color: #32a66a;
+}
+.policyLayout .card h2 {
+  margin-bottom: 12px;
+  font-size: 20px;
+}
+.policyLayout .card .plain {
+  font-size: 13px;
+  margin-top: 12px;
+}
+.policyLayout .card textarea {
+  height: 180px;
+}
+.policyLayout p {
+  font-size: 14px;
+}
+.policyLayout .versions {
+  margin-top: 18px;
+}
+.versions summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 650;
+  padding: 15px 0;
+}
+.versions details {
+  border-top: 1px solid var(--line);
+}
+.versions details[open] {
+  padding-bottom: 16px;
+}
+.versions p {
+  white-space: pre-wrap;
+  margin-top: 0;
+}
+.rulesCompare > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  border-top: 1px solid var(--line);
+  gap: 10px;
+  padding: 12px 0;
+  font-size: 13px;
+}
+.rulesCompare span {
+  color: #bccbc2;
+}
+.rulesCompare b {
+  text-align: right;
+  max-width: 55%;
+}
+.rulesCompare .changed b {
+  color: var(--accent);
+}
+.rulesCompare del {
+  color: #adb8b0;
+  font-weight: 400;
+}
+.policyLayout .issue {
+  margin-bottom: 14px;
+}
+@media (max-width: 1000px) {
+  .policyLayout {
+    grid-template-columns: 1fr 1fr;
+  }
+  .policyLayout aside {
+    grid-column: 1/-1;
+    display: flex;
+    gap: 10px;
+    overflow: auto;
+  }
+  .policyLayout aside button {
+    flex: 0 0 185px;
+  }
+  .accountBar {
+    padding-inline: 15px;
+  }
+}
+@media (max-width: 700px) {
+  .policyLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .policyLayout .previewRules {
+    grid-row: 3;
+  }
+  .accountBar nav {
+    gap: 0;
+    justify-content: space-between;
+  }
+  .accountBar nav button {
+    padding: 9px 6px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 700px) {
+  .policyLayout aside {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 205px;
+    overflow-y: auto;
+  }
+  .policyLayout aside button {
+    margin: 0;
+  }
+  .policyLayout .policyLink {
+    padding: 11px 16px;
+  }
+  .policyLayout .policyLink small {
+    margin-top: 3px;
+  }
+}

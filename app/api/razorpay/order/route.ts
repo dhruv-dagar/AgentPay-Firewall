@@ -1,8 +1,7 @@
-import { protect, decisionInputs } from "@/lib/access";
+import { protect } from "@/lib/access";
 import { NextResponse } from "next/server";
-import { finishAttempt, recordDecision } from "@/lib/decisions";
+import { finishAttempt, decide } from "@/lib/decisions";
 import { toPaise } from "@/lib/money";
-import { compilePolicy, evaluate, PolicyError } from "@/lib/policy";
 
 const stopped = { success: false, executed: false, mode: "test" };
 
@@ -12,38 +11,14 @@ export const POST = protect("order", async (req, actor) => {
   if (!tx)
     return NextResponse.json({ ...stopped, error: "Transaction is required." }, { status: 400 });
 
-  const inputs = decisionInputs(actor, body);
-  if (inputs instanceof Response) return inputs;
-  const { approved } = inputs;
   const key = process.env.RAZORPAY_KEY_ID;
   const secret = process.env.RAZORPAY_KEY_SECRET;
   const configured = Boolean(key?.startsWith("rzp_test_") && secret);
   const amount = toPaise(tx.amount);
-  let firewall, receipt;
-  try {
-    const policy = compilePolicy(inputs.policyText);
-    firewall = evaluate(tx, policy, inputs.monthlySpend);
-    const allowed = firewall.decision === "ALLOW" || (firewall.decision === "REVIEW" && approved);
-    receipt = await recordDecision({
-      actor,
-      source: "ORDER",
-      transaction: tx,
-      monthlySpend: inputs.monthlySpend,
-      policy,
-      firewall,
-      approved,
-      sendToProvider: allowed && configured && amount !== null && amount > 0,
-    });
-  } catch (error) {
-    const invalid = error instanceof PolicyError;
-    return NextResponse.json(
-      {
-        ...stopped,
-        error: invalid ? error.message : "Could not save the decision. Razorpay was not called.",
-      },
-      { status: invalid ? 400 : 503 },
-    );
-  }
+  const result = await decide(actor, body, "ORDER", configured && amount !== null && amount > 0);
+  if (result instanceof Response) return result;
+  const { firewall, approved } = result;
+  let { receipt } = result;
   const denied = { ...stopped, firewall, receipt };
   if (firewall.decision === "BLOCK")
     return NextResponse.json(

@@ -5,7 +5,7 @@ import type { AgentRole } from "../generated/prisma/client";
 
 export type Actor =
   | { role: "OWNER"; ownerId: string; agentId: null; email: string; name: string }
-  | { role: AgentRole; ownerId: string; agentId: string; policyText: string };
+  | { role: AgentRole; ownerId: string; agentId: string; digest: string };
 
 type Action = "manage" | "evaluate" | "order" | "receipt";
 const permissions: Record<Actor["role"], readonly Action[]> = {
@@ -13,19 +13,6 @@ const permissions: Record<Actor["role"], readonly Action[]> = {
   EVALUATOR: ["evaluate", "receipt"],
   TEST_OPERATOR: ["evaluate", "receipt", "order"],
 };
-
-// Preview and order must derive the same authority from the caller.
-export function decisionInputs(actor: Actor, body: Record<string, unknown>) {
-  if (actor.role === "OWNER")
-    return {
-      policyText: String(body.policyText || ""),
-      monthlySpend: body.monthlySpend,
-      approved: body.humanApproved === true,
-    };
-  if (["policyText", "humanApproved", "monthlySpend"].some((field) => Object.hasOwn(body, field)))
-    return problem(403, "Agents cannot supply policy, spending history or approval.");
-  return { policyText: actor.policyText, monthlySpend: 0, approved: false };
-}
 
 export function problem(status: number, error: string) {
   return Response.json(
@@ -50,14 +37,14 @@ async function identify(req: Request): Promise<Actor | null> {
     if (!key || req.headers.has("cookie")) return null;
     const agent = await requireDb().agent.findUnique({
       where: { keyDigest: keyDigest(key), revokedAt: null },
-      select: { id: true, ownerId: true, role: true, policyText: true },
+      select: { id: true, ownerId: true, role: true },
     });
     return (
       agent && {
         role: agent.role,
         ownerId: agent.ownerId,
         agentId: agent.id,
-        policyText: agent.policyText,
+        digest: keyDigest(key),
       }
     );
   }

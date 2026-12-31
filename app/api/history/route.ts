@@ -26,6 +26,7 @@ export const GET = protect("manage", async (req, { ownerId }) => {
       category: true,
       amountPaise: true,
       verdict: true,
+      policyVersion: { select: { number: true, policy: { select: { name: true } } } },
       agent: { select: { name: true, id: true } },
       attempt: { select: { status: true } },
     },
